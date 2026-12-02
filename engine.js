@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { db, save, DATA } = require('./db');
+const { spawnJob, prepareDir } = require('./sandbox');
 
 const DAY = 86400000, GB = 1024 ** 3;
 const WORK = path.join(DATA, 'work'), STATIC = path.join(DATA, 'static'), NPM_CACHE = path.join(DATA, 'npm-cache');
@@ -154,7 +155,7 @@ function buildEnv(p, dir, runtime, port) {
 function sh(cmd, { cwd, env, id, timeoutMs }) {
   return new Promise(resolve => {
     log(id, '$ ' + cmd);
-    const child = spawn('sh', ['-c', cmd], { cwd, env, detached: true });
+    const child = spawnJob('sh', ['-c', cmd], { cwd, env, detached: true, id });
     const t = setTimeout(() => { log(id, `✖ Timed out after ${Math.round(timeoutMs / 60000)} minutes`); killTree(child, 'SIGKILL'); }, timeoutMs);
     child.stdout.on('data', d => log(id, d)); child.stderr.on('data', d => log(id, d));
     child.on('error', e => { clearTimeout(t); log(id, 'Error: ' + e.message); resolve(1); });
@@ -169,7 +170,7 @@ function gitClone(p, token, dest) {
     if (p.branch) args.push('--branch', p.branch);
     args.push(url, dest);
     log(p.id, `$ git clone --depth 1 ${p.branch ? '--branch ' + p.branch + ' ' : ''}${plain}`);
-    const c = spawn('git', args, { env: { PATH: process.env.PATH, HOME: WORK, GIT_TERMINAL_PROMPT: '0' } });
+    const c = spawnJob('git', args, { cwd: path.dirname(dest), env: { GIT_TERMINAL_PROMPT: '0', HOME: '/tmp' }, detached: false, id: p.id });
     c.stdout.on('data', d => log(p.id, d)); c.stderr.on('data', d => log(p.id, d));
     c.on('error', e => { log(p.id, 'Error: ' + e.message); resolve(1); });
     c.on('close', code => resolve(code === null ? 1 : code));
@@ -203,7 +204,7 @@ async function startService(p) {
   stopService(p.id);
   const port = await freePort();
   ports.set(p.id, port);
-  const child = spawn('sh', ['-c', p.startCmd], { cwd: p.dir, env: buildEnv(p, p.dir, true, port), detached: true });
+  const child = spawnJob('sh', ['-c', p.startCmd], { cwd: p.dir, env: buildEnv(p, p.dir, true, port), detached: true, id: p.id });
   child._started = now();
   procs.set(p.id, child);
   log(p.id, `$ ${p.startCmd}   (PORT=${port})`);
@@ -261,7 +262,7 @@ async function runDeploy(p) {
   const id = p.id, owner = db.users.find(u => u.id === p.userId);
   const token = owner && owner.ghToken ? decrypt(owner.ghToken) : null;
   const dir = path.join(WORK, id, 'd' + Date.now());
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  prepareDir(path.dirname(dir), p.id);
   logBufs.set(id, []); p.lastError = null; setStatus(p, 'building');
   log(id, `▲ Deploying ${p.repo || p.repoUrl} (${p.branch || 'default branch'})`);
   const quotaCheck = size => {
