@@ -107,9 +107,9 @@ function parseHash() { const [path, qs] = (location.hash || '#/').split('?'); re
 function stopAll() { clearInterval(pollT); if (logCtl) { logCtl.abort(); logCtl = null; } }
 
 /* ===================== layout ===================== */
-const AB_EMAIL = '';      // optional: support email shown on the About page, e.g. 'support@mtaanihost.co.ke'
-const AB_WHATSAPP = '';   // optional: WhatsApp number in international format, e.g. '254700000000'
-const TEAM = [];          // optional: team cards for the About page, e.g. { name: 'Vincent', role: 'Founder', initials: 'V' }
+const AB_EMAIL = 'musauvincent76@gmail.com';      // optional: support email shown on the About page, e.g. 'support@mtaanihost.co.ke'
+const AB_WHATSAPP = '254703182307';   // optional: WhatsApp number in international format, e.g. '254700000000'
+const TEAM = [{ name: 'Alex Musau', role: 'CEO & Founder', initials: 'AM' }];          // optional: team cards for the About page, e.g. { name: 'Vincent', role: 'Founder', initials: 'V' }
 function storageBar() {
   if (!me) return '';
   const u = me.storage.usedBytes, q = me.storage.quotaBytes, pct = Math.min(100, q ? (u / q) * 100 : 100);
@@ -152,7 +152,7 @@ function footerHtml() {
       <div><h4 class="font-semibold mb-3">Company</h4><ul class="space-y-2 text-zinc-500"><li><a class="hover:text-emerald-500" href="#/about">About us</a></li><li><a class="hover:text-emerald-500 cursor-pointer" onclick="goTo('faq')">FAQ</a></li><li><a class="hover:text-emerald-500" href="#/billing">Billing</a></li></ul></div>
       <div><h4 class="font-semibold mb-3">Account</h4><ul class="space-y-2 text-zinc-500"><li><a class="hover:text-emerald-500" href="#/login">Log in</a></li><li><a class="hover:text-emerald-500" href="#/signup">Sign up</a></li><li><a class="hover:text-emerald-500" href="#/admin">Admin</a></li></ul></div>
     </div>
-    <div class="border-t border-zinc-200 dark:border-zinc-800 py-5 text-center text-xs text-zinc-500">© ${new Date().getFullYear()} MtaaniHost · Nairobi, Kenya · <span id="apiStatus">${statusHtml()}</span></div>
+    <div class="border-t border-zinc-200 dark:border-zinc-800 py-5 text-center text-xs text-zinc-500">© ${new Date().getFullYear()} MtaaniHost by Mtaanitech Limited · Nairobi, Kenya · <span id="apiStatus">${statusHtml()}</span></div>
   </footer>`;
 }
 const publicShell = inner => { $('#root').innerHTML = `${headerHtml('public')}<main class="flex-1 fadein">${inner}</main>${footerHtml()}`; };
@@ -442,6 +442,7 @@ function aboutView() {
     <div class="relative max-w-4xl mx-auto px-4 pt-20 pb-16 text-center">
       <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">About MtaaniHost</p>
       <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight mt-4 leading-tight">Getting online should be <span class="brand-grad">easy for everyone</span> in Kenya</h1>
+      <p class="mt-2 text-sm text-zinc-500">Created by Mtaanitech Limited</p>
       <p class="mt-6 text-lg text-zinc-400 max-w-2xl mx-auto">We build hosting for websites, web apps and bots. Shillings, M-Pesa and a dashboard that is simple enough for a first project.</p>
       <div class="mt-9 flex flex-wrap gap-3 justify-center"><a href="#/signup" class="inline-flex items-center gap-2 rounded-md cta px-6 py-3"><i class="fas fa-arrow-right"></i> Start for free</a><a href="#/login" class="inline-flex items-center gap-2 rounded-md border border-zinc-700 px-6 py-3 hover:bg-zinc-900">Log in</a></div>
     </div>
@@ -1002,7 +1003,7 @@ function editStorage(id) { const v = prompt('Storage for this user in GB (leave 
 /* ===================== router ===================== */
 function route() {
   stopAll(); $('#modal').innerHTML = '';
-  const { path, parts } = parseHash(); window.scrollTo(0, 0);
+  const { path, parts } = parseHash(); window.scrollTo(0, 0)
   if (token && (path === '#/login' || path === '#/signup')) { location.hash = '#/dashboard'; return; }
   const R = { '': landing, about: aboutView, login: () => authView('login'), signup: () => authView('signup'), verify: verifyView, oauth: oauthView, dashboard: dashboardView, new: () => parts[1] === 'configure' ? configureView() : newView(), project: () => projectView(), billing: billingView, settings: settingsView, admin: adminView };
   (R[parts[0] || ''] || landing)();
