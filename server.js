@@ -175,17 +175,19 @@ app.use((req, res, next) => {
 app.use('/s/:slug', (req, res) => serveProject(req.params.slug, req, res)); // fallback address when no wildcard domain is set up
 
 /* ---------- Paystack webhook (raw body, before express.json) ---------- */
+const RETURN_RE = /^#\/[A-Za-z0-9\/_\-]*(\?[A-Za-z0-9_=&\-]*)?$/;
+const safeReturn = v => (typeof v === 'string' && v.length <= 120 && RETURN_RE.test(v)) ? v : '#/billing';
 async function creditPayment(reference) {
   if (db.payments.find(p => p.reference === reference)) return true;
   const r = await fetch('https://api.paystack.co/transaction/verify/' + encodeURIComponent(reference), { headers: { Authorization: 'Bearer ' + PSK } });
   const j = await r.json();
   if (!j.status || !j.data || j.data.status !== 'success') return false;
   const d = j.data, user = db.users.find(u => u.id === (d.metadata && d.metadata.userId));
-  const expected = (db.pending[reference] || {}).amount || E.getPrice() * 100;
+  const pend = db.pending[reference] || {};
+  const expected = pend.amount || E.getPrice() * 100;
   if (!user || d.currency !== 'KES' || d.amount < expected) return false;
-  if (db.payments.find(p => p.reference === reference)) return true;
   user.paidUntil = Math.max(now(), user.paidUntil || 0) + 30 * DAY;
-  db.payments.push({ id: reference, reference, userId: user.id, email: user.email, amount: d.amount / 100, currency: d.currency, channel: d.channel, at: now() });
+  db.payments.push({ id: reference, reference, userId: user.id, email: user.email, amount: d.amount / 100, currency: d.currency, channel: d.channel, at: now(), returnTo: safeReturn(pend.returnTo) });
   delete db.pending[reference]; save();
   resumeUser(user.id);
   return true;
@@ -480,7 +482,7 @@ app.delete('/api/account', authLimit, auth, async (req, res) => {
 app.post('/api/billing/pay', auth, async (req, res) => {
   if (!PSK) throw new HttpError(500, 'Paystack is not configured');
   const reference = `mh_${req.user.id}_${Date.now()}`, amount = E.getPrice() * 100;
-  db.pending[reference] = { userId: req.user.id, amount, at: now() }; save();
+  db.pending[reference] = { userId: req.user.id, amount, at: now(), returnTo: safeReturn(req.body && req.body.returnTo) }; save();
   let j;
   try {
     const r = await fetch('https://api.paystack.co/transaction/initialize', { method: 'POST', headers: { Authorization: 'Bearer ' + PSK, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: req.user.email, amount, currency: 'KES', reference, callback_url: `${baseOf(req)}/billing/return`, metadata: { userId: req.user.id } }) });
@@ -491,8 +493,14 @@ app.post('/api/billing/pay', auth, async (req, res) => {
 });
 app.get('/billing/return', async (req, res) => {
   const ref = String(req.query.reference || req.query.trxref || '');
-  let ok = false; try { ok = ref && await creditPayment(ref); } catch (e) { console.error(e); }
-  res.redirect('/#/billing?paid=' + (ok ? '1' : '0'));
+  let ok = false;
+  try { ok = !!ref && await creditPayment(ref); } catch (e) { console.error('billing return', e.message); }
+  const rec = db.payments.find(p => p.reference === ref);
+  const rt = safeReturn(rec && rec.returnTo);
+  const [base, qs = ''] = rt.split('?');
+  const q = new URLSearchParams(qs);
+  q.set('paid', ok ? '1' : '0');
+  res.redirect('/' + base + '?' + q.toString());
 });
 
 /* ---------- admin ---------- */
