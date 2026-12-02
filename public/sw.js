@@ -1,7 +1,9 @@
 // MtaaniHost service worker: makes the site installable and keeps the app shell available offline.
-// API calls and cross-origin requests are never cached, so projects and logs are always live.
-const CACHE = 'mtaanihost-shell-v1';
+// Pages and the shell are network-first, so a new push shows up on the next open or automatic refresh.
+// API calls, sites and billing redirects are never cached, so projects and logs are always live.
+const CACHE = 'mtaanihost-shell-v2';
 const SHELL = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/icon-512-maskable.png'];
+const PAGES = ['/', '/index.html'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -20,8 +22,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname.startsWith('/billing/')) return;
 
-  // Pages: try the network first so updates appear, fall back to the cached shell when offline.
-  if (e.request.mode === 'navigate') {
+  // Pages: always try the network first, so the newest build is used. Fall back to the saved copy when offline.
+  if (e.request.mode === 'navigate' || PAGES.includes(url.pathname)) {
     e.respondWith(
       fetch(e.request)
         .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('/index.html', copy)); return res; })
@@ -30,6 +32,6 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Other files (icons, manifest): cache first.
+  // Icons and manifest: cache first.
   e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request)));
 });
