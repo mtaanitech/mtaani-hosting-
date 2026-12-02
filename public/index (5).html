@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#16a34a" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="MtaaniHost" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+<link rel="apple-touch-icon" href="/icon-192.png" />
+<title>MtaaniHost — Deploy from GitHub in seconds</title>
+<meta name="description" content="Host your website, web app or bot from GitHub. Free for 14 days, then KES 70 per month. Pay with M-Pesa.">
+<script>
+  tailwind = { config: { darkMode: 'class' } };
+  if (localStorage.getItem('mh_theme') !== 'light') document.documentElement.classList.add('dark'); // dark by default
+</script>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer" />
+<style>
+  body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}
+  .brand-grad{background:linear-gradient(120deg,#22c55e,#facc15 55%,#f97316);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .brand-bg{background:linear-gradient(120deg,#16a34a,#eab308 60%,#ea580c)}
+  .cta{background:#22c55e;color:#052e16;font-weight:600}
+  .cta:hover{background:#16a34a}
+  .mesh{background:radial-gradient(60rem 30rem at 10% -10%,rgba(34,197,94,.22),transparent 60%),radial-gradient(50rem 28rem at 100% 0%,rgba(249,115,22,.16),transparent 60%),radial-gradient(40rem 24rem at 50% 110%,rgba(250,204,21,.10),transparent 60%)}
+  .grid-bg{background-image:linear-gradient(to right,rgba(113,113,122,.14) 1px,transparent 1px),linear-gradient(to bottom,rgba(113,113,122,.14) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(ellipse at 50% 0,#000 40%,transparent 75%);mask-image:radial-gradient(ellipse at 50% 0,#000 40%,transparent 75%)}
+  .glow{box-shadow:0 0 80px -20px rgba(34,197,94,.45)}
+  .lift{transition:border-color .15s,transform .15s}.lift:hover{border-color:rgba(34,197,94,.6);transform:translateY(-3px)}
+  .pulse{animation:pulse 1.4s ease-in-out infinite}@keyframes pulse{50%{opacity:.35}}
+  .fadein{animation:fadein .25s ease}@keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  @keyframes float-slow{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
+  @keyframes float-fast{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+  .float-slow{animation:float-slow 6s ease-in-out infinite}
+  .float-fast{animation:float-fast 4s ease-in-out infinite}
+  @keyframes marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+  .marquee-track{display:flex;width:max-content;animation:marquee 30s linear infinite}
+  .marquee-track:hover{animation-play-state:paused}
+  @keyframes line-in{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+  .line-in{opacity:0;animation:line-in .45s ease forwards}
+  details>summary::-webkit-details-marker{display:none}
+  .log-row{display:flex;gap:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6}
+  .log-n{color:#52525b;min-width:2.5ch;text-align:right;user-select:none}
+  .log-t{white-space:pre-wrap;word-break:break-word;color:#d4d4d8}
+  .log-row.cmd .log-t{color:#34d399}.log-row.err .log-t{color:#f87171}.log-row.ok .log-t{color:#4ade80}.log-row.warn .log-t{color:#fbbf24}
+  .bar{height:6px;border-radius:9999px;background:rgba(113,113,122,.25);overflow:hidden}
+  .bar>span{display:block;height:100%;border-radius:9999px;background:linear-gradient(90deg,#22c55e,#facc15)}
+  .bar.warn>span{background:linear-gradient(90deg,#facc15,#f97316)}
+  .bar.bad>span{background:#ef4444}
+  .art{border-radius:0}
+</style>
+</head>
+<body class="bg-white dark:bg-black text-zinc-900 dark:text-zinc-100 min-h-screen flex flex-col">
+<div id="root" class="flex flex-col flex-1 min-h-screen"></div>
+<div id="toast-container" class="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 max-w-xs"></div>
+<div id="modal"></div>
+<script>
+/* ===================== state & helpers ===================== */
+// Same origin when served by the MtaaniHost server (recommended). Set window.MH_API only if the page is hosted elsewhere.
+const API_BASE = typeof window.MH_API === 'string' ? window.MH_API : '';
+let token = localStorage.getItem('mh_token'), atoken = sessionStorage.getItem('mh_admin');
+let me = null, health = null, pollT = null, logCtl = null, humanTok = '', cfToken = '';
+let cfg = { price: 70, trialDays: 14, storageGB: 10, human: 'math', github: false, baseDomain: null };
+let pendingEmail = localStorage.getItem('mh_pending') || '';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const inp = 'w-full rounded-md border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 placeholder:text-zinc-400';
+const btn = 'inline-flex items-center justify-center gap-2 rounded-md bg-zinc-900 dark:bg-white text-white dark:text-black px-4 py-2 text-sm font-medium hover:opacity-85 disabled:opacity-50 whitespace-nowrap';
+const btn2 = 'inline-flex items-center justify-center gap-2 rounded-md border border-zinc-300 dark:border-zinc-800 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-900 whitespace-nowrap';
+const btnDanger = 'inline-flex items-center justify-center gap-2 rounded-md border border-red-500/50 text-red-500 px-3 py-1.5 text-sm hover:bg-red-500/10 whitespace-nowrap';
+const card = 'rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950';
+const lbl = 'block text-xs font-medium text-zinc-500 mb-1';
+const logo = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2 22 20H2L12 2Z" fill="currentColor"/></svg>`;
+const domain = () => cfg.baseDomain || 'mtaanihost.co.ke';
+
+function toast(msg, bad) {
+  const box = $('#toast-container'); if (!box) return;
+  const d = document.createElement('div');
+  d.className = `rounded-md px-4 py-3 text-sm shadow-lg text-white fadein ${bad ? 'bg-red-600' : 'bg-emerald-600'}`;
+  d.textContent = msg; box.appendChild(d); setTimeout(() => d.remove(), 4500);
+}
+async function api(p, o = {}, t = token) {
+  const h = { 'Content-Type': 'application/json' };
+  if (t) h.Authorization = 'Bearer ' + t;
+  let r;
+  try { r = await fetch(API_BASE + '/api' + p, { ...o, headers: h, body: o.body ? JSON.stringify(o.body) : undefined }); }
+  catch { throw new Error('Cannot reach the server. Check your internet, or wait a minute if the server is waking up.'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || 'Something went wrong'); e.status = r.status; e.data = j; throw e; }
+  return j;
+}
+const setTheme = d => { document.documentElement.classList.toggle('dark', d); localStorage.setItem('mh_theme', d ? 'dark' : 'light'); };
+const toggleTheme = () => setTheme(!document.documentElement.classList.contains('dark'));
+function logout() { token = null; me = null; localStorage.removeItem('mh_token'); location.hash = '#/'; }
+async function loadCfg() { try { cfg = { ...cfg, ...(await api('/config', {}, null)) }; } catch {} }
+async function checkHealth() { try { health = await api('/health', {}, null); } catch { health = { ok: false }; } const el = $('#apiStatus'); if (el) el.innerHTML = statusHtml(); }
+const statusHtml = () => health === null ? 'Checking…' : health.ok ? '<span class="text-emerald-500">●</span> All systems normal' : '<span class="text-red-500">●</span> API unreachable';
+async function loadMe() { if (!token) return null; try { me = await api('/me'); } catch (e) { if (e.status === 401) { token = null; localStorage.removeItem('mh_token'); } me = null; } return me; }
+async function requireAuth() {
+  if (await loadMe()) return true;
+  if (token) { publicShell(`<div class="max-w-md mx-auto px-4 py-24 text-center"><div class="text-4xl mb-3">⏳</div><h1 class="text-xl font-semibold mb-2">The server is waking up</h1><p class="text-sm text-zinc-500 mb-6">Free servers sleep when idle and can take up to a minute to start.</p><button class="${btn}" onclick="route()">Try again</button><p class="text-xs text-zinc-500 mt-4"><i class="fas fa-spinner fa-spin"></i> Retrying automatically…</p></div>`); setTimeout(() => { if (token && !me) route(); }, 5000); return false; }
+  location.hash = '#/login'; return false;
+}
+function goTo(id) { const s = () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }); if (location.hash && location.hash !== '#/') { location.hash = '#/'; setTimeout(s, 150); } else s(); }
+const fmtB = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(0, Math.round((b || 0) / 1024)) + ' KB';
+function ago(ts) { if (!ts) return 'never'; const s = Math.floor((Date.now() - ts) / 1000); if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; }
+function pill(status) {
+  const m = { live: ['emerald', 'Ready'], building: ['amber', 'Building', 1], queued: ['amber', 'Queued', 1], failed: ['red', 'Failed'], crashed: ['red', 'Crashed'], stopped: ['zinc', 'Stopped'], suspended: ['red', 'Suspended'] }[status] || ['zinc', status];
+  return `<span class="inline-flex items-center gap-1.5 text-xs font-medium text-${m[0]}-500"><span class="h-2 w-2 rounded-full bg-${m[0]}-500 ${m[2] ? 'pulse' : ''}"></span>${esc(m[1])}</span>`;
+}
+function parseHash() { const [path, qs] = (location.hash || '#/').split('?'); return { path, parts: path.replace(/^#\//, '').split('/').filter(Boolean), q: new URLSearchParams(qs || '') }; }
+function stopAll() { clearInterval(pollT); if (logCtl) { logCtl.abort(); logCtl = null; } }
+
+/* ===================== layout ===================== */
+const AB_EMAIL = 'musauvincent76@gmail.com';      // optional: support email shown on the About page, e.g. 'support@mtaanihost.co.ke'
+const AB_WHATSAPP = '254703182307';   // optional: WhatsApp number in international format, e.g. '254700000000'
+const TEAM = [{ name: 'Alex Musau', role: 'CEO & Founder', initials: 'AM' }];          // optional: team cards for the About page, e.g. { name: 'Vincent', role: 'Founder', initials: 'V' }
+function storageBar() {
+  if (!me) return '';
+  const u = me.storage.usedBytes, q = me.storage.quotaBytes, pct = Math.min(100, q ? (u / q) * 100 : 100);
+  return `<div class="text-xs text-zinc-500 min-w-[180px]"><div class="flex justify-between mb-1"><span>Storage</span><span>${fmtB(u)} / ${fmtB(q)}</span></div><div class="h-1.5 rounded bg-zinc-200 dark:bg-zinc-800 overflow-hidden"><div class="h-full ${pct > 90 ? 'bg-red-500' : 'bg-emerald-500'}" style="width:${pct}%"></div></div></div>`;
+}
+function headerHtml(mode) {
+  const themeBtn = `<button onclick="toggleTheme()" title="Switch theme" aria-label="Switch theme" class="h-9 w-9 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-900 grid place-items-center"><i class="fas fa-circle-half-stroke"></i></button>`;
+  const lk = 'hidden md:inline-block px-3 py-1.5 rounded-full text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 cursor-pointer';
+  let right = '', nav = '';
+  if (mode === 'app') {
+    nav = `<a class="${lk}" href="#/dashboard">Projects</a><a class="${lk}" href="#/billing">Billing</a><a class="${lk}" href="#/about">About</a>`;
+    const nm = me?.displayName || me?.email || '?';
+    right = `<a class="${btn}" href="#/new"><i class="fas fa-plus"></i><span class="hidden sm:inline">New Project</span></a>${themeBtn}
+      <div class="relative"><button id="menuBtn" onclick="toggleMenu(event)" class="h-9 w-9 rounded-full bg-gradient-to-br from-emerald-400 to-amber-400 text-black text-sm font-bold grid place-items-center">${esc(nm[0].toUpperCase())}</button>
+      <div id="menu" class="hidden absolute right-0 top-full mt-2 w-60 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-xl p-1.5 z-50">
+        <div class="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 mb-1"><div class="text-sm font-medium truncate">${esc(nm)}</div><div class="text-xs text-zinc-500 truncate">${esc(me?.email || '')}</div></div>
+        <a class="block px-3 py-2 text-sm rounded hover:bg-zinc-100 dark:hover:bg-zinc-900" href="#/dashboard">Projects</a>
+        <a class="block px-3 py-2 text-sm rounded hover:bg-zinc-100 dark:hover:bg-zinc-900" href="#/billing">Billing &amp; payments</a>
+        <a class="block px-3 py-2 text-sm rounded hover:bg-zinc-100 dark:hover:bg-zinc-900" href="#/settings">Settings</a>
+        <a class="block px-3 py-2 text-sm rounded hover:bg-zinc-100 dark:hover:bg-zinc-900" href="#/about">About MtaaniHost</a>
+        <button class="block w-full text-left px-3 py-2 text-sm rounded text-red-500 hover:bg-red-500/10" onclick="logout()">Log out</button></div></div>`;
+  } else if (mode === 'admin') {
+    right = `${themeBtn}${atoken ? `<button class="${btn2}" onclick="adminLogout()">Admin log out</button>` : ''}<a class="${btn2}" href="#/">Home</a>`;
+  } else {
+    nav = `<a class="${lk}" onclick="goTo('features')">Features</a><a class="${lk}" onclick="goTo('gallery')">Gallery</a><a class="${lk}" href="#/about">About</a><a class="${lk}" onclick="goTo('pricing')">Pricing</a><a class="${lk}" onclick="goTo('faq')">FAQ</a>`;
+    right = `${themeBtn}${token ? `<a class="${btn}" href="#/dashboard">Dashboard</a>` : `<a class="${btn2}" href="#/login">Log in</a><a class="${btn} cta !border-0" href="#/signup">Sign up</a>`}`;
+  }
+  return `<header class="sticky top-0 z-40 backdrop-blur-md border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/75 dark:bg-zinc-950/75"><div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-6"><a href="#/" class="flex items-center gap-2 font-bold text-lg"><span class="h-8 w-8 rounded-xl brand-bg grid place-items-center text-black"><i class="fas fa-cloud-arrow-up text-sm"></i></span><span>Mtaani<span class="brand-grad">Host</span></span></a><nav class="flex items-center gap-1">${nav}</nav></div>
+    <div class="flex items-center gap-2">${right}</div></div></header>`;
+}
+function footerHtml() {
+  return `<footer class="border-t border-zinc-200 dark:border-zinc-800 mt-20 bg-white dark:bg-zinc-950">
+    <div class="max-w-6xl mx-auto px-4 py-12 grid grid-cols-2 md:grid-cols-4 gap-8 text-sm">
+      <div class="col-span-2 md:col-span-1">
+        <div class="flex items-center gap-2 font-bold text-base"><span class="h-8 w-8 rounded-xl brand-bg grid place-items-center text-black"><i class="fas fa-cloud-arrow-up text-sm"></i></span>MtaaniHost</div>
+        <p class="mt-3 text-zinc-500 leading-relaxed">Hosting for websites and bots, built in Kenya and priced in shillings.</p>
+      </div>
+      <div><h4 class="font-semibold mb-3">Product</h4><ul class="space-y-2 text-zinc-500"><li><a class="hover:text-emerald-500 cursor-pointer" onclick="goTo('features')">Features</a></li><li><a class="hover:text-emerald-500 cursor-pointer" onclick="goTo('gallery')">Gallery</a></li><li><a class="hover:text-emerald-500 cursor-pointer" onclick="goTo('pricing')">Pricing</a></li></ul></div>
+      <div><h4 class="font-semibold mb-3">Company</h4><ul class="space-y-2 text-zinc-500"><li><a class="hover:text-emerald-500" href="#/about">About us</a></li><li><a class="hover:text-emerald-500 cursor-pointer" onclick="goTo('faq')">FAQ</a></li><li><a class="hover:text-emerald-500" href="#/billing">Billing</a></li></ul></div>
+      <div><h4 class="font-semibold mb-3">Account</h4><ul class="space-y-2 text-zinc-500"><li><a class="hover:text-emerald-500" href="#/login">Log in</a></li><li><a class="hover:text-emerald-500" href="#/signup">Sign up</a></li><li><a class="hover:text-emerald-500" href="#/admin">Admin</a></li></ul></div>
+    </div>
+    <div class="border-t border-zinc-200 dark:border-zinc-800 py-5 text-center text-xs text-zinc-500">© ${new Date().getFullYear()} MtaaniHost by Mtaanitech Limited · Nairobi, Kenya · <span id="apiStatus">${statusHtml()}</span></div>
+  </footer>`;
+}
+const publicShell = inner => { $('#root').innerHTML = `${headerHtml('public')}<main class="flex-1 fadein">${inner}</main>${footerHtml()}`; };
+const appShell = inner => { $('#root').innerHTML = `${headerHtml('app')}<main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 fadein">${inner}</main>${footerHtml()}`; };
+const adminShell = inner => { $('#root').innerHTML = `${headerHtml('admin')}<main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 fadein">${inner}</main>${footerHtml()}`; };
+function toggleMenu(e) { e?.stopPropagation(); $('#menu')?.classList.toggle('hidden'); }
+document.addEventListener('click', e => { const m = $('#menu'); if (m && !e.target.closest('#menu') && !e.target.closest('#menuBtn')) m.classList.add('hidden'); });
+
+/* ===================== landing ===================== */
+/* Illustrations are drawn in SVG, so they load instantly and never break. */
+const artFrame = (accent, inner) => `<svg viewBox="0 0 320 200" class="w-full h-full art" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="200" fill="#09090b"/><circle cx="262" cy="28" r="92" fill="${accent}" opacity=".13"/>${inner}</svg>`;
+const ART = {
+  web: a => artFrame(a, `<rect x="26" y="26" width="268" height="148" rx="12" fill="#18181b" stroke="#27272a"/><circle cx="42" cy="41" r="3.5" fill="#ef4444"/><circle cx="53" cy="41" r="3.5" fill="#facc15"/><circle cx="64" cy="41" r="3.5" fill="#22c55e"/><rect x="44" y="60" width="118" height="14" rx="5" fill="${a}"/><rect x="44" y="84" width="190" height="8" rx="4" fill="#3f3f46"/><rect x="44" y="98" width="160" height="8" rx="4" fill="#3f3f46"/><rect x="44" y="124" width="76" height="26" rx="7" fill="${a}"/><rect x="232" y="60" width="48" height="76" rx="8" fill="#27272a"/>`),
+  bot: a => artFrame(a, `<rect x="30" y="40" width="170" height="36" rx="16" fill="#27272a"/><rect x="44" y="50" width="120" height="8" rx="4" fill="#52525b"/><rect x="110" y="88" width="180" height="36" rx="16" fill="${a}"/><rect x="124" y="98" width="130" height="8" rx="4" fill="#09090b" opacity=".6"/><rect x="30" y="136" width="150" height="30" rx="14" fill="#27272a"/><rect x="44" y="146" width="96" height="8" rx="4" fill="#52525b"/><circle cx="268" cy="152" r="16" fill="${a}"/><path d="M261 152l5 5 9-10" stroke="#09090b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`),
+  shop: a => artFrame(a, `<rect x="40" y="58" width="240" height="110" rx="6" fill="#18181b" stroke="#27272a"/>${[0, 1, 2, 3, 4, 5, 6].map(i => `<rect x="${40 + i * 34}" y="34" width="34" height="26" fill="${i % 2 ? a : '#f4f4f5'}"/>`).join('')}<rect x="60" y="92" width="60" height="60" rx="4" fill="#27272a"/><rect x="136" y="92" width="60" height="60" rx="4" fill="${a}" opacity=".85"/><rect x="212" y="92" width="48" height="60" rx="4" fill="#27272a"/>`),
+  portfolio: a => artFrame(a, `<rect x="44" y="30" width="232" height="140" rx="14" fill="#18181b" stroke="#27272a"/><circle cx="104" cy="88" r="30" fill="${a}"/><rect x="152" y="66" width="98" height="12" rx="5" fill="#e4e4e7"/><rect x="152" y="88" width="80" height="8" rx="4" fill="#52525b"/><rect x="152" y="104" width="92" height="8" rx="4" fill="#52525b"/><rect x="60" y="130" width="60" height="16" rx="8" fill="${a}"/><rect x="128" y="130" width="60" height="16" rx="8" fill="#27272a"/>`)
+};
+const heroArt = () => `<svg viewBox="0 0 560 380" class="w-full h-auto" xmlns="http://www.w3.org/2000/svg">
+  <defs><linearGradient id="hgl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22c55e"/><stop offset=".6" stop-color="#facc15"/><stop offset="1" stop-color="#f97316"/></linearGradient></defs>
+  <rect x="40" y="30" width="400" height="260" rx="18" fill="#18181b" stroke="#3f3f46"/>
+  <rect x="56" y="46" width="368" height="228" rx="8" fill="#09090b"/>
+  <rect x="56" y="46" width="368" height="26" rx="8" fill="#27272a"/>
+  <rect x="70" y="58" width="60" height="6" rx="3" fill="#52525b"/>
+  <rect x="80" y="96" width="170" height="20" rx="8" fill="url(#hgl)"/>
+  <rect x="80" y="126" width="250" height="10" rx="5" fill="#3f3f46"/>
+  <rect x="80" y="144" width="210" height="10" rx="5" fill="#3f3f46"/>
+  <rect x="80" y="172" width="110" height="34" rx="10" fill="url(#hgl)"/>
+  <rect x="318" y="96" width="92" height="110" rx="10" fill="#27272a"/>
+  <rect x="326" y="104" width="76" height="46" rx="6" fill="#22c55e" opacity=".5"/>
+  <rect x="326" y="158" width="60" height="8" rx="4" fill="#52525b"/>
+  <rect x="326" y="174" width="40" height="8" rx="4" fill="#52525b"/>
+  <rect x="20" y="292" width="440" height="16" rx="8" fill="#27272a"/>
+  <rect x="410" y="170" width="120" height="200" rx="22" fill="#09090b" stroke="#3f3f46" stroke-width="3"/>
+  <rect x="420" y="190" width="100" height="160" rx="10" fill="#18181b"/>
+  <rect x="430" y="202" width="70" height="22" rx="11" fill="#22c55e" opacity=".85"/>
+  <rect x="430" y="234" width="80" height="22" rx="11" fill="#3f3f46"/>
+  <rect x="430" y="266" width="50" height="22" rx="11" fill="#3f3f46"/>
+  <rect x="430" y="308" width="80" height="26" rx="8" fill="url(#hgl)"/>
+</svg>`;
+
+function landing() {
+  const P = cfg.price, T = cfg.trialDays, S = cfg.storageGB, D = domain();
+  const ctaBtn = 'inline-flex items-center justify-center gap-2 rounded-md cta px-6 py-3 text-base shadow-lg shadow-emerald-500/20 hover:opacity-90';
+  const ghBtn = 'inline-flex items-center justify-center gap-2 rounded-md border border-zinc-700 px-6 py-3 text-base hover:bg-zinc-900';
+  const head = (kicker, title, sub = '') => `<div class="text-center mb-12"><p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">${kicker}</p><h2 class="text-3xl sm:text-4xl font-bold mt-3">${title}</h2>${sub ? `<p class="mt-4 text-zinc-500 max-w-2xl mx-auto">${sub}</p>` : ''}</div>`;
+  const consoleLines = [
+    ['cmd', '$ mtaanihost deploy neema/bakery'],
+    ['', '▲ Cloning repository…'],
+    ['', '✓ Detected Vite (static site)'],
+    ['cmd', '$ npm install'],
+    ['', 'added 214 packages in 9s'],
+    ['cmd', '$ npm run build'],
+    ['', '✓ dist/ ready · 1.2 MB'],
+    ['ok', '✔ Deployment ready'],
+    ['ok', `🌍 https://bakery.${D}`]
+  ];
+  const frameworks = ['React', 'Vite', 'Vue', 'Astro', 'Next.js', 'Express', 'Node.js', 'Baileys (WhatsApp)', 'Telegram', 'Discord', 'Svelte', 'Gatsby'];
+  const features = [
+    ['fab fa-github', 'Import from GitHub', 'Connect once and pick any repository. Private repositories work too.', 'text-emerald-400 bg-emerald-500/10'],
+    ['fas fa-bolt', 'Auto-detected setup', 'We read package.json and fill in the install, build and start commands for you.', 'text-amber-400 bg-amber-500/10'],
+    ['fas fa-terminal', 'Live build logs', 'Every line as it happens. Search, copy and follow the output in real time.', 'text-cyan-400 bg-cyan-500/10'],
+    ['fas fa-link', 'Your own address', `Every site gets a link on ${D} the moment it is live. No DNS work.`, 'text-pink-400 bg-pink-500/10'],
+    ['fas fa-key', 'Secret variables', 'Add keys one by one or paste a .env file. Values stay hidden after you save.', 'text-violet-400 bg-violet-500/10'],
+    ['fas fa-robot', 'Bots that stay online', 'WhatsApp, Telegram and Discord bots restart on their own if they crash.', 'text-lime-400 bg-lime-500/10'],
+    ['fas fa-chart-simple', 'Usage dashboard', 'Days left, storage used, live sites and uptime in one place.', 'text-orange-400 bg-orange-500/10'],
+    ['fas fa-mobile-screen', 'Pay with M-Pesa', `KES ${P} a month through Paystack. Your sites come back the moment payment clears.`, 'text-emerald-400 bg-emerald-500/10']
+  ];
+  const gallery = [
+    ['web', '#22c55e', 'Websites', 'Portfolios, landing pages and business sites. Upload a build or import from GitHub.', 'Static site'],
+    ['bot', '#a78bfa', 'Chat bots', 'WhatsApp, Telegram and Discord bots that keep running and restart after a crash.', 'Bot'],
+    ['shop', '#f97316', 'Online shops', 'A shop page for your products, live on your own address in minutes.', 'Web app'],
+    ['portfolio', '#22d3ee', 'Portfolios', 'Show your work to clients and lecturers with one link you can share anywhere.', 'Static site']
+  ];
+  const steps = [
+    ['1', 'Sign up', 'Create an account with your email or with GitHub. No card needed.'],
+    ['2', 'Pick a repository', 'Choose a repo. We detect the framework and fill in the commands.'],
+    ['3', 'Watch it build', 'Follow the live logs. When it says Ready, your site is online.'],
+    ['4', 'Share your link', 'Send your address to customers. Pay with M-Pesa to keep it online after the trial.']
+  ];
+  const faqs = [
+    ['What can I deploy?', 'Static websites (HTML, Vite, React, Vue, Astro and more), Node.js web apps (Express, Next.js) and Node.js bots (WhatsApp, Telegram, Discord) from a GitHub repository.'],
+    ['How does the free trial work?', `Every new account gets ${T} days free. You can deploy straight away and no card is needed.`],
+    ['What happens when the trial ends?', `Your sites are paused until you pay KES ${P} per month. Nothing is deleted. As soon as you pay, everything switches back on.`],
+    ['How much storage do I get?', `${S} GB per account by default. The dashboard shows exactly how much each project uses.`],
+    ['Can I use my own domain?', `Not yet. Every site gets an address on ${D}. Custom domains are planned.`],
+    ['Do I need a GitHub account?', 'To import repositories, yes. You can also sign up with an email and password and paste the URL of any public repository.']
+  ];
+
+  publicShell(`
+  <!-- HERO -->
+  <section class="relative overflow-hidden mesh">
+    <div class="absolute inset-0 grid-bg opacity-60"></div>
+    <div class="relative max-w-6xl mx-auto px-4 pt-16 pb-20 grid lg:grid-cols-2 gap-12 items-center">
+      <div class="text-center lg:text-left">
+        <span class="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400 mb-6"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400 pulse"></span>Made in Kenya · ${esc(T)} days free · KES ${esc(P)}/month</span>
+        <h1 class="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.05]">Push to GitHub.<br><span class="brand-grad">Go live in minutes.</span></h1>
+        <p class="mt-6 text-lg text-zinc-400 max-w-xl mx-auto lg:mx-0">Host websites, web apps and WhatsApp, Telegram or Discord bots. Watch every build line by line, get your own link, and pay simply with M-Pesa.</p>
+        <div class="mt-9 flex flex-wrap gap-3 justify-center lg:justify-start"><a href="#/signup" class="${ctaBtn}"><i class="fas fa-arrow-right"></i> Start for free</a><a href="#/login" class="${ghBtn}"><i class="fab fa-github"></i> Import from GitHub</a></div>
+        <p class="mt-4 text-xs text-zinc-500">No card needed · Nothing is deleted when a trial ends</p>
+        <div class="mt-10 grid grid-cols-3 gap-4 max-w-md mx-auto lg:mx-0 text-center lg:text-left">
+          <div><div class="text-2xl font-bold brand-grad">${esc(T)} days</div><div class="text-xs text-zinc-500">free trial</div></div>
+          <div><div class="text-2xl font-bold brand-grad">${esc(S)} GB</div><div class="text-xs text-zinc-500">storage</div></div>
+          <div><div class="text-2xl font-bold brand-grad">24/7</div><div class="text-xs text-zinc-500">bots online</div></div>
+        </div>
+      </div>
+      <div class="relative">
+        <div class="relative rounded-3xl border border-zinc-800 bg-zinc-950/70 p-4 shadow-2xl shadow-black/50 glow">${heroArt()}</div>
+        <div class="hidden sm:block absolute -bottom-6 -left-4 rounded-2xl border border-zinc-800 bg-zinc-950 px-4 py-3 shadow-xl float-fast"><div class="text-[11px] text-zinc-500">Bot uptime</div><div class="text-lg font-bold brand-grad">24/7</div></div>
+        <div class="hidden sm:block absolute -top-5 -right-3 rounded-2xl border border-zinc-800 bg-zinc-950 px-4 py-3 shadow-xl float-slow"><div class="flex items-center gap-2 text-xs"><span class="h-2 w-2 rounded-full bg-emerald-400 pulse"></span>Paid via M-Pesa</div><div class="text-sm font-semibold mt-1">KES ${esc(P)} · 30 days</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FRAMEWORKS -->
+  <section class="border-y border-zinc-800/80 bg-zinc-950/60 py-5 overflow-hidden">
+    <div class="marquee-track gap-10 text-sm text-zinc-500 font-medium">
+      ${[...frameworks, ...frameworks].map(f => `<span class="flex items-center gap-2 whitespace-nowrap"><i class="fas fa-check text-emerald-500 text-xs"></i>${esc(f)}</span>`).join('')}
+    </div>
+  </section>
+
+  <!-- GALLERY -->
+  <section id="gallery" class="max-w-6xl mx-auto px-4 py-20">
+    ${head('Gallery', 'What people host with MtaaniHost', 'Sites, shops and bots, all deployed the same way. Here are some of the things you can build.')}
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      ${gallery.map(g => `
+        <div class="${card} lift overflow-hidden group">
+          <div class="aspect-[16/10] border-b border-zinc-800 overflow-hidden">${ART[g[0]](g[1])}</div>
+          <div class="p-5">
+            <span class="text-[10px] uppercase tracking-widest text-zinc-500">${g[4]}</span>
+            <h3 class="font-semibold mt-1 mb-1.5">${g[2]}</h3>
+            <p class="text-sm text-zinc-500 leading-relaxed">${g[3]}</p>
+          </div>
+        </div>`).join('')}
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features" class="max-w-6xl mx-auto px-4 py-20">
+    ${head('Features', 'Everything you need to ship', 'Simple enough for a first website, solid enough for a real product.')}
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      ${features.map(f => `
+        <div class="${card} lift p-6">
+          <div class="h-11 w-11 rounded-xl ${f[3]} grid place-items-center mb-4"><i class="${f[0]}"></i></div>
+          <h3 class="font-semibold mb-1.5">${f[1]}</h3>
+          <p class="text-sm text-zinc-500 leading-relaxed">${f[2]}</p>
+        </div>`).join('')}
+    </div>
+  </section>
+
+  <!-- LIVE LOGS -->
+  <section class="max-w-6xl mx-auto px-4 pb-20 grid lg:grid-cols-2 gap-10 items-center">
+    <div>
+      <p class="text-xs font-semibold tracking-widest text-cyan-400 uppercase">Live logs</p>
+      <h2 class="text-3xl font-bold mt-3">Know what your build is doing</h2>
+      <p class="mt-4 text-zinc-500">No more guessing. Every command, warning and error appears as it happens, colour-coded so you can spot problems fast.</p>
+      <ul class="mt-6 space-y-3 text-sm text-zinc-400">
+        <li><i class="fas fa-magnifying-glass text-cyan-400 mr-2"></i>Search the output while it runs</li>
+        <li><i class="fas fa-copy text-cyan-400 mr-2"></i>Copy the whole log in one tap</li>
+        <li><i class="fas fa-eye text-cyan-400 mr-2"></i>Auto-scroll that follows the newest line</li>
+        <li><i class="fas fa-rotate-left text-cyan-400 mr-2"></i>See restarts and why a bot stopped</li>
+      </ul>
+    </div>
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/40 overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-zinc-800 text-xs text-zinc-500"><span><span class="text-emerald-400">●</span> Live output</span><span>search: "error"</span></div>
+      <div class="p-4">
+        <div class="log-row cmd"><span class="log-n">1</span><span class="log-t">$ npm run build</span></div>
+        <div class="log-row"><span class="log-n">2</span><span class="log-t">vite v5.4 building for production…</span></div>
+        <div class="log-row warn"><span class="log-n">3</span><span class="log-t">warn: chunk is larger than 500 kB</span></div>
+        <div class="log-row ok"><span class="log-n">4</span><span class="log-t">✔ built in 3.2s</span></div>
+        <div class="log-row cmd"><span class="log-n">5</span><span class="log-t">$ node server.js</span></div>
+        <div class="log-row err"><span class="log-n">6</span><span class="log-t">✖ Process exited (code 1) · missing BOT_TOKEN</span></div>
+        <div class="log-row ok"><span class="log-n">7</span><span class="log-t">Restarting in 5 seconds…</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section class="border-y border-zinc-800/80 py-20">
+    <div class="max-w-6xl mx-auto px-4">
+      ${head('How it works', 'From sign-up to live in four steps')}
+      <div class="grid md:grid-cols-4 gap-5">
+        ${steps.map(s => `
+          <div class="${card} lift p-6">
+            <div class="h-10 w-10 rounded-full brand-bg text-black font-bold grid place-items-center mb-4">${s[0]}</div>
+            <h3 class="font-semibold mb-1">${s[1]}</h3>
+            <p class="text-sm text-zinc-500 leading-relaxed">${s[2]}</p>
+          </div>`).join('')}
+      </div>
+    </div>
+  </section>
+
+  <!-- ABOUT TEASER -->
+  <section class="max-w-6xl mx-auto px-4 py-20">
+    <div class="${card} p-8 sm:p-12 grid md:grid-cols-2 gap-8 items-center overflow-hidden relative">
+      <div class="absolute -top-24 -right-24 h-72 w-72 rounded-full brand-bg opacity-10 blur-3xl"></div>
+      <div class="relative">
+        <p class="text-xs font-semibold tracking-widest text-amber-400 uppercase">About us</p>
+        <h2 class="text-3xl font-bold mt-3">Hosting that makes sense for Kenya</h2>
+        <p class="mt-4 text-zinc-500 leading-relaxed">MtaaniHost is built for students, small businesses and developers who want their work online without dollar cards or server headaches. Prices are in shillings and you pay with M-Pesa.</p>
+        <a href="#/about" class="inline-flex items-center gap-2 mt-6 text-emerald-400 hover:underline">Read our story <i class="fas fa-arrow-right text-xs"></i></a>
+      </div>
+      <div class="relative grid grid-cols-2 gap-3">
+        ${[['fas fa-shield-halved', 'Your data stays yours'], ['fas fa-money-bill-wave', `KES ${P} a month`], ['fas fa-user-check', 'Verified accounts'], ['fas fa-headset', 'Clear error messages']].map(x => `<div class="rounded-xl border border-zinc-800 p-4"><i class="${x[0]} text-emerald-400"></i><div class="text-sm mt-2">${x[1]}</div></div>`).join('')}
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section id="pricing" class="max-w-4xl mx-auto px-4 py-20">
+    ${head('Pricing', 'One simple price', 'Start free. Pay only when you are ready.')}
+    <div class="grid sm:grid-cols-2 gap-6">
+      <div class="${card} p-8 lift">
+        <h3 class="font-semibold">Free trial</h3>
+        <p class="text-5xl font-bold mt-4">KES 0</p>
+        <p class="text-sm text-zinc-500 mt-1">for ${esc(T)} days</p>
+        <ul class="mt-6 space-y-3 text-sm text-zinc-400">
+          <li><i class="fas fa-check text-emerald-400 mr-2"></i>Deploy websites and bots</li>
+          <li><i class="fas fa-check text-emerald-400 mr-2"></i>${esc(S)} GB storage</li>
+          <li><i class="fas fa-check text-emerald-400 mr-2"></i>Live logs and usage dashboard</li>
+          <li><i class="fas fa-check text-emerald-400 mr-2"></i>No card needed</li>
+        </ul>
+        <a href="#/signup" class="${btn2} w-full mt-8 !py-2.5">Start free</a>
+      </div>
+      <div class="relative rounded-2xl p-[1px] brand-bg shadow-2xl shadow-emerald-500/20">
+        <div class="rounded-2xl bg-zinc-950 p-8 h-full">
+          <span class="absolute -top-3 right-6 brand-bg text-black text-xs font-semibold rounded-full px-3 py-1">Most popular</span>
+          <h3 class="font-semibold">Monthly plan</h3>
+          <p class="text-5xl font-bold mt-4 brand-grad">KES ${esc(P)}</p>
+          <p class="text-sm text-zinc-500 mt-1">per month</p>
+          <ul class="mt-6 space-y-3 text-sm text-zinc-400">
+            <li><i class="fas fa-check text-emerald-400 mr-2"></i>Everything in the free trial</li>
+            <li><i class="fas fa-check text-emerald-400 mr-2"></i>Sites and bots online 24/7</li>
+            <li><i class="fas fa-check text-emerald-400 mr-2"></i>Pay with M-Pesa or card</li>
+            <li><i class="fas fa-check text-emerald-400 mr-2"></i>Back online the moment you pay</li>
+          </ul>
+          <a href="#/signup" class="${ctaBtn} w-full mt-8">Get started</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" class="max-w-3xl mx-auto px-4 pb-20">
+    ${head('FAQ', 'Questions')}
+    <div class="space-y-3">
+      ${faqs.map(f => `
+        <details class="group ${card} p-5">
+          <summary class="cursor-pointer list-none flex justify-between items-center gap-4 font-medium">${f[0]}<span class="text-emerald-400 text-xl transition group-open:rotate-45">+</span></summary>
+          <p class="mt-3 text-sm text-zinc-500 leading-relaxed">${f[1]}</p>
+        </details>`).join('')}
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="max-w-5xl mx-auto px-4 pb-16">
+    <div class="relative overflow-hidden rounded-3xl p-10 sm:p-14 text-center brand-bg shadow-2xl shadow-emerald-500/20">
+      <h2 class="text-3xl sm:text-4xl font-extrabold text-black">Ready to put your project online?</h2>
+      <p class="mt-3 text-black/70 max-w-xl mx-auto">Create your free account and have your first site live in minutes.</p>
+      <a href="#/signup" class="inline-flex mt-8 rounded-md bg-black text-white font-semibold px-8 py-3 hover:opacity-90">Create free account</a>
+    </div>
+  </section>`);
+}
+
+/* ===================== about us ===================== */
+function aboutView() {
+  const P = cfg.price, T = cfg.trialDays, S = cfg.storageGB;
+  const values = [
+    ['fas fa-feather-pointed', 'Simple', 'Connect a repository, press deploy. You do not need to know servers to put your work online.'],
+    ['fas fa-money-bill-wave', 'Fair pricing', `KES ${P} a month after ${T} free days, paid with M-Pesa. No dollar cards needed.`],
+    ['fas fa-lock', 'Your data stays yours', 'We do not sell your projects or your data. Nothing is deleted when a plan lapses.'],
+    ['fas fa-headset', 'Clear errors', 'When something breaks, the logs tell you what happened and where, in plain language.']
+  ];
+  const promises = [
+    ['Pause, never delete', `If the trial or a payment ends, your sites are paused. Your files stay safe and everything switches back on when you pay.`],
+    ['Transparent usage', 'See the days left, storage used and uptime of every project on your dashboard, at any time.'],
+    ['Built for many devices', 'Everything works on a phone. You can deploy, read logs and manage projects without a laptop.']
+  ];
+  const contact = [];
+  if (AB_WHATSAPP) contact.push(`<a class="${card} lift p-5 flex items-center gap-4" href="https://wa.me/${esc(AB_WHATSAPP)}" target="_blank" rel="noopener"><span class="h-10 w-10 rounded-lg bg-emerald-500/15 text-emerald-400 grid place-items-center"><i class="fab fa-whatsapp"></i></span><span><span class="block font-medium">WhatsApp support</span><span class="block text-xs text-zinc-500">Quick answers during business hours</span></span></a>`);
+  if (AB_EMAIL) contact.push(`<a class="${card} lift p-5 flex items-center gap-4" href="mailto:${esc(AB_EMAIL)}"><span class="h-10 w-10 rounded-lg bg-cyan-500/15 text-cyan-400 grid place-items-center"><i class="fas fa-envelope"></i></span><span><span class="block font-medium">Email us</span><span class="block text-xs text-zinc-500">${esc(AB_EMAIL)}</span></span></a>`);
+  if (!contact.length) contact.push(`<div class="${card} p-5 sm:col-span-2 text-sm text-zinc-500">Need help? Open a project's logs first. They usually show exactly what went wrong.</div>`);
+
+  publicShell(`
+  <!-- HERO -->
+  <section class="relative overflow-hidden mesh">
+    <div class="absolute inset-0 grid-bg opacity-60"></div>
+    <div class="relative max-w-4xl mx-auto px-4 pt-20 pb-16 text-center">
+      <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">About MtaaniHost</p>
+      <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight mt-4 leading-tight">Getting online should be <span class="brand-grad">easy for everyone</span> in Kenya</h1>
+      <p class="mt-2 text-sm text-zinc-500">Created by Mtaanitech Limited</p>
+      <p class="mt-6 text-lg text-zinc-400 max-w-2xl mx-auto">We build hosting for websites, web apps and bots. Shillings, M-Pesa and a dashboard that is simple enough for a first project.</p>
+      <div class="mt-9 flex flex-wrap gap-3 justify-center"><a href="#/signup" class="inline-flex items-center gap-2 rounded-md cta px-6 py-3"><i class="fas fa-arrow-right"></i> Start for free</a><a href="#/login" class="inline-flex items-center gap-2 rounded-md border border-zinc-700 px-6 py-3 hover:bg-zinc-900">Log in</a></div>
+    </div>
+  </section>
+
+  <!-- STORY -->
+  <section class="max-w-6xl mx-auto px-4 py-20 grid lg:grid-cols-2 gap-12 items-center">
+    <div class="${card} overflow-hidden aspect-[16/10]">${ART.web('#22c55e')}</div>
+    <div>
+      <p class="text-xs font-semibold tracking-widest text-amber-400 uppercase">Our story</p>
+      <h2 class="text-3xl font-bold mt-3">Why we built MtaaniHost</h2>
+      <p class="mt-4 text-zinc-500 leading-relaxed">Many people here have a project ready to share: a shop page, a school portfolio, a bot that helps a community group. Putting it online often meant paying in dollars, learning servers, or giving up. We wanted a place where the setup is clear, the price is in shillings, and payment is through M-Pesa.</p>
+      <p class="mt-4 text-zinc-500 leading-relaxed">So we built a platform that takes your code from GitHub, shows you every step as it happens, and keeps your site running for as long as your plan is active.</p>
+    </div>
+  </section>
+
+  <!-- VALUES -->
+  <section class="border-y border-zinc-800/80 py-20">
+    <div class="max-w-6xl mx-auto px-4">
+      <div class="text-center mb-12"><p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">What we believe</p><h2 class="text-3xl font-bold mt-3">Four things we will not compromise on</h2></div>
+      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        ${values.map(v => `<div class="${card} lift p-6"><div class="h-11 w-11 rounded-xl bg-emerald-500/10 text-emerald-400 grid place-items-center mb-4"><i class="${v[0]}"></i></div><h3 class="font-semibold mb-1.5">${v[1]}</h3><p class="text-sm text-zinc-500 leading-relaxed">${v[2]}</p></div>`).join('')}
+      </div>
+    </div>
+  </section>
+
+  <!-- PROMISES -->
+  <section class="max-w-6xl mx-auto px-4 py-20 grid lg:grid-cols-3 gap-6">
+    ${promises.map((p, i) => `<div class="${card} lift overflow-hidden"><div class="aspect-[16/9] border-b border-zinc-800">${[ART.shop('#f97316'), ART.bot('#a78bfa'), ART.portfolio('#22d3ee')][i]}</div><div class="p-6"><h3 class="font-semibold mb-2">${p[0]}</h3><p class="text-sm text-zinc-500 leading-relaxed">${p[1]}</p></div></div>`).join('')}
+  </section>
+
+  ${TEAM.length ? `
+  <!-- TEAM -->
+  <section class="max-w-6xl mx-auto px-4 pb-20">
+    <div class="text-center mb-12"><p class="text-xs font-semibold tracking-widest text-cyan-400 uppercase">The team</p><h2 class="text-3xl font-bold mt-3">The people behind MtaaniHost</h2></div>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      ${TEAM.map(t => `<div class="${card} lift p-6 text-center"><div class="mx-auto h-20 w-20 rounded-full brand-bg text-black text-2xl font-bold grid place-items-center mb-4">${esc(t.initials || t.name[0])}</div><h3 class="font-semibold">${esc(t.name)}</h3><p class="text-xs text-zinc-500 mt-1">${esc(t.role || '')}</p></div>`).join('')}
+    </div>
+  </section>` : ''}
+
+  <!-- NUMBERS -->
+  <section class="max-w-6xl mx-auto px-4 pb-20">
+    <div class="${card} p-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
+      <div><div class="text-3xl font-bold brand-grad">${esc(T)} days</div><div class="text-xs text-zinc-500 mt-1">free to start</div></div>
+      <div><div class="text-3xl font-bold brand-grad">KES ${esc(P)}</div><div class="text-xs text-zinc-500 mt-1">per month</div></div>
+      <div><div class="text-3xl font-bold brand-grad">${esc(S)} GB</div><div class="text-xs text-zinc-500 mt-1">storage per account</div></div>
+      <div><div class="text-3xl font-bold brand-grad">24/7</div><div class="text-xs text-zinc-500 mt-1">bots and services</div></div>
+    </div>
+  </section>
+
+  <!-- CONTACT -->
+  <section class="max-w-6xl mx-auto px-4 pb-24">
+    <div class="text-center mb-10"><p class="text-xs font-semibold tracking-widest text-amber-400 uppercase">Contact</p><h2 class="text-3xl font-bold mt-3">We are here to help</h2></div>
+    <div class="grid sm:grid-cols-2 gap-4 max-w-3xl mx-auto">${contact.join('')}</div>
+  </section>`);
+}
+
+/* ===================== human check + auth ===================== */
+function loadTurnstile() {
+  return new Promise((ok, no) => {
+    const t0 = Date.now();
+    if (!document.querySelector('script[data-turnstile]')) { const s = document.createElement('script'); s.dataset.turnstile = '1'; s.async = true; s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; s.onerror = () => no(new Error('Could not load the human check')); document.head.appendChild(s); }
+    const iv = setInterval(() => { if (window.turnstile) { clearInterval(iv); ok(); } else if (Date.now() - t0 > 8000) { clearInterval(iv); no(new Error('Could not load the human check')); } }, 60);
+  });
+}
+async function setupHuman() {
+  const box = $('#human'); if (!box) return;
+  humanTok = ''; cfToken = '';
+  if (cfg.human === 'turnstile' && cfg.turnstileSiteKey) {
+    box.innerHTML = '<div id="cft"></div>';
+    try { await loadTurnstile(); window.turnstile.render('#cft', { sitekey: cfg.turnstileSiteKey, theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', callback: t => { cfToken = t; }, 'expired-callback': () => { cfToken = ''; } }); }
+    catch (e) { box.innerHTML = `<p class="text-xs text-red-500">${esc(e.message)}. Refresh the page.</p>`; }
+    return;
+  }
+  try {
+    const h = await api('/human', {}, null); humanTok = h.token;
+    box.innerHTML = `<label class="${lbl}">Verify you're human: what is <b>${esc(h.question)}</b> ?</label><div class="flex gap-2"><input class="${inp}" id="ha" inputmode="numeric" autocomplete="off" placeholder="Your answer" required><button type="button" class="${btn2}" id="hr" title="New question">↻</button></div>`;
+    $('#hr').onclick = setupHuman;
+  } catch (e) { box.innerHTML = `<p class="text-xs text-red-500">${esc(e.message)}</p>`; }
+}
+function authView(mode) {
+  const su = mode === 'signup', q = parseHash().q;
+  publicShell(`<div class="max-w-sm mx-auto px-4 py-16"><div class="text-center mb-8"><div class="flex justify-center mb-3">${logo}</div><h1 class="text-2xl font-semibold">${su ? 'Create your account' : 'Log in to MtaaniHost'}</h1>${su ? `<p class="text-sm text-zinc-500 mt-1">${esc(cfg.trialDays)} days free. No card needed.</p>` : ''}</div>
+    ${q.get('verified') ? '<p class="mb-4 text-sm text-emerald-500 text-center">Email verified. You can log in now.</p>' : ''}
+    ${cfg.github ? `<a href="${API_BASE}/api/auth/github" class="${btn} w-full !py-2.5 mb-4"><i class="fab fa-github"></i> Continue with GitHub</a><div class="flex items-center gap-3 text-xs text-zinc-500 mb-4"><div class="h-px flex-1 bg-zinc-200 dark:bg-zinc-800"></div>or<div class="h-px flex-1 bg-zinc-200 dark:bg-zinc-800"></div></div>` : ''}
+    <form id="f" class="space-y-3"><div><label class="${lbl}">Email</label><input class="${inp}" type="email" id="em" required autocomplete="email" placeholder="you@gmail.com"></div>
+    <div><label class="${lbl}">Password</label><input class="${inp}" type="password" id="pw" required autocomplete="${su ? 'new-password' : 'current-password'}" placeholder="${su ? 'At least 8 characters' : ''}"></div>
+    <div id="human"><p class="text-xs text-zinc-500">Loading human check…</p></div><button class="${btn} w-full !py-2.5" id="sb">${su ? 'Sign up' : 'Log in'}</button></form>
+    <p class="text-center text-sm text-zinc-500 mt-5">${su ? 'Already have an account? <a class="underline" href="#/login">Log in</a>' : 'New here? <a class="underline" href="#/signup">Sign up</a>'}</p></div>`);
+  if (q.get('error')) toast(q.get('error'), true);
+  setupHuman();
+  $('#f').onsubmit = async e => {
+    e.preventDefault();
+    const email = $('#em').value.trim(), password = $('#pw').value, tsMode = cfg.human === 'turnstile' && cfg.turnstileSiteKey;
+    if (tsMode && !cfToken) return toast('Please complete the human check first', true);
+    if (!tsMode && !humanTok) return toast('The human check did not load. Press ↻ and try again.', true);
+    const b = $('#sb'); b.disabled = true;
+    try {
+      const r = await api(su ? '/auth/signup' : '/auth/login', { method: 'POST', body: { email, password, humanToken: humanTok, humanAnswer: $('#ha') ? $('#ha').value : '', cfToken } }, null);
+      if (su && !r.token) { pendingEmail = email; localStorage.setItem('mh_pending', email); location.hash = '#/verify'; return; }
+      token = r.token; localStorage.setItem('mh_token', token); me = r.user; location.hash = '#/dashboard';
+    } catch (err) {
+      if (err.data && err.data.needVerify) { pendingEmail = email; localStorage.setItem('mh_pending', email); location.hash = '#/verify'; return; }
+      toast(err.message, true); b.disabled = false; setupHuman();
+    }
+  };
+}
+function verifyView() {
+  if (!pendingEmail) { location.hash = '#/signup'; return; }
+  publicShell(`<div class="max-w-sm mx-auto px-4 py-16 text-center"><div class="text-4xl mb-3">✉️</div><h1 class="text-2xl font-semibold mb-2">Check your email</h1><p class="text-sm text-zinc-500 mb-6">We sent a 6-digit code to<br><b>${esc(pendingEmail)}</b></p>
+    <form id="f" class="space-y-3"><input class="${inp} text-center text-2xl tracking-[.5em]" id="cd" maxlength="6" inputmode="numeric" placeholder="······" required><button class="${btn} w-full !py-2.5">Verify</button></form><button id="rs" class="text-sm text-zinc-500 underline mt-4">Resend code</button></div>`);
+  $('#f').onsubmit = async e => { e.preventDefault(); try { await api('/auth/verify', { method: 'POST', body: { email: pendingEmail, code: $('#cd').value.trim() } }, null); location.hash = '#/login?verified=1'; } catch (err) { toast(err.message, true); } };
+  $('#rs').onclick = async () => { try { await api('/auth/resend', { method: 'POST', body: { email: pendingEmail } }, null); toast('A new code has been sent'); } catch (err) { toast(err.message, true); } };
+}
+function oauthView() { const t = parseHash().q.get('token'); if (t) { token = t; localStorage.setItem('mh_token', t); history.replaceState(null, '', location.pathname + location.search); location.hash = '#/dashboard'; } else location.hash = '#/login'; }
+
+/* ===================== dashboard ===================== */
+const fmtUp = s => { if (!s) return '—'; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; };
+const pctOf = (a, b) => b ? Math.min(100, Math.max(0, (a / b) * 100)) : 0;
+const barHtml = (p, cls = '') => `<div class="bar ${cls}"><span style="width:${p.toFixed(1)}%"></span></div>`;
+const planText = () => ({
+  paid: `Paid plan · ${me.daysLeft} days left`,
+  trial: `Free trial · ${me.daysLeft} days left`,
+  expired: 'Trial ended · your sites are paused',
+  blocked: 'Account blocked · contact the admin'
+})[me.status] || me.status;
+const donut = (pct, color, label, value) => `<div class="relative h-24 w-24 shrink-0 rounded-full" style="background:conic-gradient(${color} ${(pct * 3.6).toFixed(1)}deg, rgba(113,113,122,.22) 0)">
+  <div class="absolute inset-2 rounded-full bg-white dark:bg-zinc-950 grid place-items-center text-center"><div><div class="text-sm font-bold">${value}</div><div class="text-[10px] text-zinc-500">${label}</div></div></div></div>`;
+const tile = (href, icon, title, sub, cls) => `<a href="${href}" class="${card} lift p-4 flex items-center gap-3">
+  <div class="h-10 w-10 rounded-lg ${cls} grid place-items-center shrink-0"><i class="${icon}"></i></div>
+  <div class="min-w-0"><div class="font-medium text-sm">${title}</div><div class="text-xs text-zinc-500 truncate">${sub}</div></div></a>`;
+function projectCard(p) {
+  const addr = p.kind === 'service' && !p.exposeWeb ? 'Background worker (no website)' : esc(p.url.replace(/^https?:\/\//, ''));
+  return `<a href="#/project/${p.id}" class="${card} lift p-5 block">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0"><div class="font-semibold truncate">${esc(p.name)}</div><div class="text-xs text-zinc-500 truncate">${esc(p.repo)}${p.branch ? ' · ' + esc(p.branch) : ''}</div></div>
+      ${pill(p.status)}
+    </div>
+    <div class="mt-3 text-sm text-emerald-500 truncate">${addr}</div>
+    ${p.status === 'failed' && p.lastError ? `<div class="mt-2 text-xs text-red-400 truncate">${esc(p.lastError)}</div>` : ''}
+    <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500">
+      <span><i class="fas fa-hard-drive mr-1"></i>${fmtB(p.sizeBytes)}</span>
+      <span><i class="fas fa-clock mr-1"></i>${p.lastDeployAt ? 'Deployed ' + ago(p.lastDeployAt) : 'Not deployed yet'}</span>
+      ${p.running ? `<span class="text-emerald-500"><i class="fas fa-heart-pulse mr-1"></i>Up ${fmtUp(p.uptimeSec)}</span>` : ''}
+      ${p.restarts ? `<span class="text-amber-500"><i class="fas fa-rotate-left mr-1"></i>${p.restarts} restart${p.restarts > 1 ? 's' : ''}</span>` : ''}
+    </div>
+  </a>`;
+}
+function activityFeed(list) {
+  const items = [];
+  for (const p of list) {
+    const t = p.lastDeployAt || p.createdAt;
+    if (p.status === 'failed') items.push({ t, icon: 'fas fa-circle-xmark text-red-400', text: `${esc(p.name)} failed to deploy`, sub: esc(p.lastError || 'Open the logs for details'), link: p.id });
+    else if (p.lastDeployAt) items.push({ t, icon: 'fas fa-rocket text-emerald-400', text: `${esc(p.name)} deployed`, sub: esc(p.repo), link: p.id });
+    if (p.restarts) items.push({ t, icon: 'fas fa-rotate-left text-amber-400', text: `${esc(p.name)} restarted ${p.restarts}×`, sub: 'Automatic restart after a crash', link: p.id });
+  }
+  return items.sort((a, b) => b.t - a.t).slice(0, 6);
+}
+async function dashboardView() {
+  if (!(await requireAuth())) return;
+  appShell('<div id="dash"></div>');
+  await renderDashboard();
+  pollT = setInterval(() => { if (parseHash().path === '#/dashboard') renderDashboard(); }, 5000);
+}
+async function renderDashboard() {
+  const el = $('#dash'); if (!el) return;
+  let list;
+  try { [list] = await Promise.all([api('/projects'), loadMe()]); }
+  catch (e) { if (e.status === 401) return logout(); el.innerHTML = `<p class="text-sm text-red-500">${esc(e.message)}</p>`; return; }
+  if (!me) return logout();
+
+  const total = me.status === 'paid' ? 30 : cfg.trialDays;
+  const dayPct = pctOf(me.daysLeft, total);
+  const usedPct = pctOf(me.storage.usedBytes, me.storage.quotaBytes);
+  const live = list.filter(p => p.status === 'live' || p.status === 'running').length;
+  const attention = list.filter(p => ['failed', 'crashed', 'suspended'].includes(p.status)).length;
+  const expires = me.paidUntil || me.trialEndsAt;
+  const sorted = [...list].sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+  const hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+  const today = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  const payBtn = me.status === 'paid'
+    ? `<a class="${btn2}" href="#/billing">Renew early</a>`
+    : `<a class="inline-flex items-center justify-center gap-2 rounded-md cta px-4 py-2 text-sm" href="#/billing">Pay KES ${esc(me.price)} to keep sites online</a>`;
+
+  const steps = [
+    ['Create your account', true],
+    ['Connect GitHub', !!me.github.connected],
+    ['Deploy your first project', list.length > 0],
+    ['Get a project live', list.some(p => p.status === 'live' || p.status === 'running')],
+    ['Keep it online with a plan', me.status === 'paid']
+  ];
+  const done = steps.filter(s => s[1]).length;
+  const onboarding = done < steps.length ? `<section class="${card} p-5">
+    <div class="flex items-center justify-between mb-3"><h2 class="font-medium">Get started</h2><span class="text-xs text-zinc-500">${done}/${steps.length}</span></div>
+    <div class="bar mb-4"><span style="width:${(done / steps.length * 100).toFixed(0)}%"></span></div>
+    <ul class="space-y-2.5">${steps.map(s => `<li class="flex items-center gap-3 text-sm ${s[1] ? 'text-zinc-500' : ''}"><i class="fas ${s[1] ? 'fa-circle-check text-emerald-400' : 'fa-circle text-zinc-600'}"></i>${s[0]}</li>`).join('')}</ul>
+  </section>` : '';
+
+  const tips = [];
+  if (usedPct > 70) tips.push(['fas fa-hard-drive', 'Storage is filling up. Delete projects you no longer use to free space.']);
+  if (me.status === 'trial' && me.daysLeft <= 3) tips.push(['fas fa-clock', 'Your trial ends soon. Pay now so your sites never go offline.']);
+  if (attention) tips.push(['fas fa-triangle-exclamation', 'Some projects need attention. Open them, read the logs and fix the error.']);
+  if (!tips.length) tips.push(['fas fa-lightbulb', 'Tip: put secrets such as bot tokens in Environment variables, never in your code.']);
+
+  const act = activityFeed(list);
+  const storeColor = usedPct > 90 ? '#ef4444' : usedPct > 70 ? '#facc15' : '#22c55e';
+  const dayColor = dayPct < 20 ? '#facc15' : '#22c55e';
+
+  el.innerHTML = `
+  <div class="flex flex-wrap items-end justify-between gap-4 mb-6">
+    <div><p class="text-xs text-zinc-500">${today}</p><h1 class="text-2xl font-bold">${greet}, ${esc(me.displayName)} <span class="brand-grad">👋</span></h1></div>
+    <div class="flex gap-2 flex-wrap"><a class="${btn2}" href="#/github"><i class="fab fa-github"></i> Import</a><a class="${btn}" href="#/new"><i class="fas fa-plus"></i> New project</a></div>
+  </div>
+
+  <div class="${card} p-5 mb-6 flex flex-wrap items-center justify-between gap-4 ${me.status === 'expired' ? '!border-red-500/60' : ''}">
+    <div class="flex items-center gap-3">
+      <span class="h-2.5 w-2.5 rounded-full ${me.status === 'paid' || me.status === 'trial' ? 'bg-emerald-400' : 'bg-red-500'}"></span>
+      <div><div class="font-medium">${planText()}</div><div class="text-xs text-zinc-500">${expires ? 'Ends ' + new Date(expires).toLocaleDateString() : ''} · KES ${esc(me.price)} per month</div></div>
+    </div>
+    ${payBtn}
+  </div>
+
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <div class="${card} p-5 flex items-center gap-4">${donut(dayPct, dayColor, 'days left', me.daysLeft)}<div><div class="text-xs text-zinc-500">Plan</div><div class="font-semibold">${me.status === 'paid' ? 'Paid' : 'Free trial'}</div><div class="text-xs text-zinc-500">of ${total} days</div></div></div>
+    <div class="${card} p-5 flex items-center gap-4">${donut(usedPct, storeColor, 'used', usedPct.toFixed(0) + '%')}<div><div class="text-xs text-zinc-500">Storage</div><div class="font-semibold">${fmtB(me.storage.usedBytes)}</div><div class="text-xs text-zinc-500">of ${fmtB(me.storage.quotaBytes)}</div></div></div>
+    <div class="${card} p-5"><div class="flex items-center justify-between"><div class="text-xs text-zinc-500">Live now</div><i class="fas fa-bolt text-emerald-400"></i></div><div class="text-3xl font-bold mt-2">${live}<span class="text-sm text-zinc-500"> / ${list.length}</span></div><div class="text-xs text-zinc-500 mt-1">sites and services online</div></div>
+    <div class="${card} p-5"><div class="flex items-center justify-between"><div class="text-xs text-zinc-500">Needs attention</div><i class="fas fa-shield-halved ${attention ? 'text-amber-400' : 'text-emerald-400'}"></i></div><div class="text-3xl font-bold mt-2">${attention}</div><div class="text-xs text-zinc-500 mt-1">${attention ? 'failed, crashed or paused' : 'everything is running well'}</div></div>
+  </div>
+
+  <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+    ${tile('#/new', 'fas fa-plus', 'New project', 'Deploy from a repository', 'bg-emerald-500/15 text-emerald-400')}
+    ${tile('#/github', 'fab fa-github', 'Import from GitHub', 'Pick a private or public repo', 'bg-violet-500/15 text-violet-400')}
+    ${tile('#/billing', 'fas fa-credit-card', 'Billing', 'Plan, payments and renewals', 'bg-amber-500/15 text-amber-400')}
+    ${tile('#/settings', 'fas fa-user-gear', 'Settings', 'Profile, password and GitHub', 'bg-cyan-500/15 text-cyan-400')}
+  </div>
+
+  <div class="${card} p-4 mb-6 flex items-start gap-3 !border-amber-500/40"><i class="${tips[0][0]} text-amber-400 mt-0.5"></i><p class="text-sm">${tips[0][1]}</p></div>
+
+  <div class="grid lg:grid-cols-3 gap-6">
+    <section class="lg:col-span-2">
+      <div class="flex items-center justify-between mb-4"><h2 class="font-medium">Your projects</h2><span class="text-xs text-zinc-500">${list.length} of 10 used</span></div>
+      ${list.length ? `<div class="grid md:grid-cols-2 gap-4">${list.map(projectCard).join('')}</div>` : `<div class="${card} p-14 text-center"><div class="text-4xl mb-3">🚀</div><h3 class="text-lg font-semibold mb-1">Deploy your first project</h3><p class="text-sm text-zinc-500 mb-6">Import a repository from GitHub and go live in minutes.</p><a class="${btn}" href="#/new"><i class="fab fa-github"></i> Import from GitHub</a></div>`}
+    </section>
+
+    <div class="space-y-6">
+      ${onboarding}
+      <section class="${card} p-5">
+        <h2 class="font-medium mb-3">Recent activity</h2>
+        ${act.length ? act.map(a => `<a href="#/project/${a.link}" class="flex gap-3 py-2.5 border-t border-zinc-200 dark:border-zinc-800 first:border-0"><i class="${a.icon} mt-1"></i><div class="min-w-0"><div class="text-sm">${a.text}</div><div class="text-xs text-zinc-500 truncate">${a.sub} · ${ago(a.t)}</div></div></a>`).join('') : '<p class="text-sm text-zinc-500">Nothing yet. Deploys and restarts from your projects appear here.</p>'}
+      </section>
+      <section class="${card} p-5">
+        <h2 class="font-medium mb-4">Storage by project</h2>
+        ${sorted.length ? sorted.map(p => `<div class="mb-4"><div class="flex justify-between text-xs text-zinc-500 mb-1.5"><span class="truncate pr-2">${esc(p.name)}</span><span>${fmtB(p.sizeBytes)}</span></div>${barHtml(pctOf(p.sizeBytes, me.storage.quotaBytes))}</div>`).join('') : '<p class="text-sm text-zinc-500">No projects yet.</p>'}
+      </section>
+    </div>
+  </div>`;
+}
+
+/* ===================== import from GitHub ===================== */
+async function newView() {
+  if (!(await requireAuth())) return;
+  const q = parseHash().q, connected = me.github.connected;
+  appShell(`<div class="max-w-3xl mx-auto"><h1 class="text-2xl font-semibold mb-1">Import a project</h1><p class="text-sm text-zinc-500 mb-6">Choose a repository to deploy.</p>
+    <div id="gh" class="${card} p-6 mb-6"><p class="text-sm text-zinc-500">Loading…</p></div>
+    <div class="${card} p-6"><h2 class="font-medium mb-1">Or import a public repository by URL</h2><p class="text-xs text-zinc-500 mb-3">Works without connecting GitHub.</p>
+    <form id="urlf" class="flex gap-2"><input class="${inp}" id="url" placeholder="https://github.com/owner/repository" required><button class="${btn}">Continue</button></form></div></div>`);
+  if (q.get('connected')) toast('GitHub connected 🎉');
+  if (q.get('error')) toast(q.get('error'), true);
+  $('#urlf').onsubmit = e => {
+    e.preventDefault();
+    const m = $('#url').value.trim().match(/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+    if (!m) return toast('Paste a link like https://github.com/owner/repository', true);
+    location.hash = '#/new/configure?repo=' + encodeURIComponent(m[1] + '/' + m[2]);
+  };
+  const box = $('#gh');
+  if (!connected) {
+    box.innerHTML = `<div class="text-center py-6"><div class="text-4xl mb-3"><i class="fab fa-github"></i></div><h2 class="font-semibold mb-1">Connect your GitHub</h2><p class="text-sm text-zinc-500 max-w-md mx-auto mb-5">You will be sent to GitHub to authorize MtaaniHost. When you accept you come straight back here and your repositories appear. We need repository access so you can also deploy private projects.</p>${cfg.github ? `<button class="${btn}" id="conn"><i class="fab fa-github"></i> Connect GitHub</button>` : '<p class="text-sm text-amber-500">GitHub connection is not set up on this server yet. You can still use the URL option below.</p>'}</div>`;
+    if ($('#conn')) $('#conn').onclick = async () => { try { location.href = (await api('/github/connect', { method: 'POST' })).url; } catch (e) { toast(e.message, true); } };
+    return;
+  }
+  try {
+    const repos = await api('/github/repos');
+    const draw = f => {
+      const l = repos.filter(r => r.full_name.toLowerCase().includes(f.toLowerCase()));
+      $('#repos').innerHTML = l.length ? l.map(r => `<div class="flex items-center justify-between gap-3 py-3 border-t border-zinc-200 dark:border-zinc-800 first:border-0"><div class="min-w-0"><div class="text-sm font-medium truncate"><i class="fab fa-github text-zinc-500"></i> ${esc(r.full_name)} ${r.private ? '<span class="ml-1 text-[10px] uppercase tracking-wide border border-zinc-300 dark:border-zinc-700 rounded px-1.5 py-0.5 text-zinc-500">Private</span>' : ''}</div><div class="text-xs text-zinc-500 truncate">${esc(r.language || '')}${r.language ? ' · ' : ''}updated ${ago(Date.parse(r.updated_at))}</div></div><a class="${btn2}" href="#/new/configure?repo=${encodeURIComponent(r.full_name)}&branch=${encodeURIComponent(r.default_branch || '')}">Import</a></div>`).join('') : '<p class="text-sm text-zinc-500 py-4">No repositories match.</p>';
+    };
+    box.innerHTML = `<div class="flex items-center justify-between gap-3 mb-3"><h2 class="font-medium"><i class="fab fa-github"></i> ${esc(me.github.login || 'GitHub')}</h2><button class="text-xs text-zinc-500 underline" id="disc">Disconnect</button></div><input class="${inp} mb-2" id="rsearch" placeholder="Search repositories…"><div id="repos"></div>`;
+    draw(''); $('#rsearch').oninput = e => draw(e.target.value);
+    $('#disc').onclick = async () => { if (!confirm('Disconnect GitHub? Existing projects keep running, but redeploying private repositories will need a new connection.')) return; await api('/github/disconnect', { method: 'POST' }); newView(); };
+  } catch (e) { box.innerHTML = `<p class="text-sm text-red-500 mb-3">${esc(e.message)}</p>${e.data && e.data.needConnect ? `<button class="${btn}" id="conn"><i class="fab fa-github"></i> Connect GitHub</button>` : ''}`; if ($('#conn')) $('#conn').onclick = async () => { location.href = (await api('/github/connect', { method: 'POST' })).url; }; }
+}
+
+/* ===================== environment variable editor ===================== */
+function envRow(key = '', saved = false, value = '') {
+  return `<div class="env-row flex gap-2" data-saved="${saved ? 1 : 0}"><input class="${inp} font-mono env-k" placeholder="KEY" value="${esc(key)}" ${saved ? 'readonly' : ''}><input class="${inp} font-mono env-v" type="${saved ? 'password' : 'text'}" placeholder="${saved ? '•••••••• saved (empty = keep)' : 'value'}" value="${esc(value)}" autocomplete="off"><button type="button" class="${btn2}" onclick="this.closest('.env-row').remove()" title="Remove">✕</button></div>`;
+}
+const envEditor = vars => `<div id="envrows" class="space-y-2">${vars.map(v => envRow(v.key, true)).join('')}</div>
+  <div class="flex flex-wrap gap-2 mt-3"><button type="button" class="${btn2}" onclick="addEnvRow()">+ Add variable</button><button type="button" class="${btn2}" onclick="toggleBulk()">Paste .env</button></div>
+  <div id="bulk" class="hidden mt-3"><textarea id="bulkta" rows="5" class="${inp} font-mono" placeholder="KEY=value&#10;ANOTHER_KEY=value"></textarea><button type="button" class="${btn2} mt-2" onclick="applyBulk()">Add these variables</button></div>`;
+function addEnvRow(k = '', v = '') { $('#envrows').insertAdjacentHTML('beforeend', envRow(k, false, v)); }
+function toggleBulk() { $('#bulk').classList.toggle('hidden'); }
+function applyBulk() {
+  for (const l of $('#bulkta').value.split(/\r?\n/)) { const m = l.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m) addEnvRow(m[1], m[2].replace(/^["']|["']$/g, '')); }
+  $('#bulkta').value = ''; $('#bulk').classList.add('hidden');
+}
+const readEnv = () => [...document.querySelectorAll('.env-row')].map(r => {
+  const key = r.querySelector('.env-k').value.trim(), v = r.querySelector('.env-v').value;
+  return { key, value: r.dataset.saved === '1' && v === '' ? null : v };
+}).filter(x => x.key);
+
+/* ===================== configure + deploy ===================== */
+const typeOf = c => c.kind === 'static' ? 'static' : c.exposeWeb ? 'web' : 'worker';
+function cmdFields(c, type) {
+  return `<div class="grid sm:grid-cols-2 gap-3"><div><label class="${lbl}">Install command</label><input class="${inp} font-mono" id="c_install" value="${esc(c.installCmd)}" placeholder="npm install"></div>
+    <div><label class="${lbl}">Build command</label><input class="${inp} font-mono" id="c_build" value="${esc(c.buildCmd)}" placeholder="npm run build"></div>
+    <div id="w_start" class="${type === 'static' ? 'hidden' : ''}"><label class="${lbl}">Start command</label><input class="${inp} font-mono" id="c_start" value="${esc(c.startCmd)}" placeholder="npm start"></div>
+    <div id="w_out" class="${type === 'static' ? '' : 'hidden'}"><label class="${lbl}">Output directory</label><input class="${inp} font-mono" id="c_out" value="${esc(c.outputDir)}" placeholder="dist"></div></div>`;
+}
+const typeSelect = type => `<select class="${inp}" id="c_type"><option value="static" ${type === 'static' ? 'selected' : ''}>Static website (HTML, React, Vue…)</option><option value="web" ${type === 'web' ? 'selected' : ''}>Web service (Node.js, Express, Next.js)</option><option value="worker" ${type === 'worker' ? 'selected' : ''}>Background worker / bot (no website)</option></select>`;
+const bindType = () => $('#c_type').onchange = e => { const st = e.target.value === 'static'; $('#w_start').classList.toggle('hidden', st); $('#w_out').classList.toggle('hidden', !st); };
+function readCmds() { const t = $('#c_type').value; return { kind: t === 'static' ? 'static' : 'service', exposeWeb: t === 'web', installCmd: $('#c_install').value.trim(), buildCmd: $('#c_build').value.trim(), startCmd: t === 'static' ? '' : $('#c_start').value.trim(), outputDir: t === 'static' ? $('#c_out').value.trim() : '' }; }
+
+async function configureView() {
+  if (!(await requireAuth())) return;
+  const q = parseHash().q, repo = q.get('repo') || '';
+  if (!repo) { location.hash = '#/new'; return; }
+  appShell(`<div class="max-w-2xl mx-auto"><a href="#/new" class="text-sm text-zinc-500 hover:underline">← Back</a><h1 class="text-2xl font-semibold mt-2 mb-6">Configure project</h1><div id="cfgbox" class="${card} p-6"><p class="text-sm text-zinc-500"><i class="fas fa-spinner fa-spin"></i> Reading ${esc(repo)}…</p></div></div>`);
+  let d;
+  try { d = await api(`/github/detect?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(q.get('branch') || '')}`); }
+  catch (e) { $('#cfgbox').innerHTML = `<p class="text-sm text-red-500 mb-4">${esc(e.message)}</p>${e.data && e.data.needConnect ? `<a class="${btn}" href="#/new">Connect GitHub</a>` : `<a class="${btn2}" href="#/new">Choose another repository</a>`}`; return; }
+  const type = typeOf(d);
+  $('#cfgbox').innerHTML = `<form id="f" class="space-y-5">
+    <div class="flex items-center justify-between gap-3 flex-wrap"><div class="text-sm"><i class="fab fa-github"></i> <b>${esc(d.repo)}</b> ${d.private ? '<span class="ml-1 text-[10px] uppercase border border-zinc-300 dark:border-zinc-700 rounded px-1.5 py-0.5 text-zinc-500">Private</span>' : ''}</div><span class="text-xs rounded-full bg-emerald-500/10 text-emerald-500 px-3 py-1">Auto-detected: ${esc(d.framework)}</span></div>
+    ${(d.notes || []).map(n => `<p class="text-xs text-amber-500">⚠ ${esc(n)}</p>`).join('')}
+    <div class="grid sm:grid-cols-2 gap-3"><div><label class="${lbl}">Project name</label><input class="${inp}" id="c_name" value="${esc(d.repo.split('/')[1])}" maxlength="40" required></div><div><label class="${lbl}">Branch</label><input class="${inp}" id="c_branch" value="${esc(d.branch)}"></div></div>
+    <p class="text-xs text-zinc-500 -mt-3">Your address: <span class="text-emerald-500" id="addr"></span></p>
+    <div><label class="${lbl}">Project type</label>${typeSelect(type)}</div>
+    <div><div class="text-sm font-medium mb-2">Build &amp; run settings <span class="text-xs font-normal text-zinc-500">(suggested for you, edit if needed)</span></div>${cmdFields(d, type)}</div>
+    <div><div class="text-sm font-medium mb-2">Environment variables</div>${envEditor([])}</div>
+    <button class="${btn} w-full !py-2.5" id="sb"><i class="fas fa-rocket"></i> Deploy</button></form>`;
+  const slug = () => ($('#c_name').value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'project';
+  const addr = () => $('#addr').textContent = `${slug()}.${domain()}`; addr(); $('#c_name').oninput = addr; bindType();
+  $('#f').onsubmit = async e => {
+    e.preventDefault(); const b = $('#sb'); b.disabled = true; b.innerHTML = 'Starting…';
+    try {
+      const p = await api('/projects', { method: 'POST', body: { repo: d.repo, name: $('#c_name').value.trim(), branch: $('#c_branch').value.trim(), framework: d.framework, ...readCmds(), env: readEnv() } });
+      location.hash = `#/project/${p.id}?tab=logs`;
+    } catch (err) { toast(err.message, true); if (err.status === 402) location.hash = '#/billing'; b.disabled = false; b.innerHTML = '<i class="fas fa-rocket"></i> Deploy'; }
+  };
+}
+
+/* ===================== project page (live logs, env, settings) ===================== */
+/* ===================== project page (live logs, env, settings) ===================== */
+let curProject = null, logLines = [], logFilter = '', logAuto = true;
+const logClass = l => /^\$ |^▲/.test(l) ? 'cmd' : /✖|error|failed|exited|timed out/i.test(l) ? 'err' : /✔|ready|listening|uploading/i.test(l) ? 'ok' : /warn/i.test(l) ? 'warn' : '';
+function renderLogs() {
+  const pre = $('#logs'); if (!pre) return;
+  const f = logFilter.trim().toLowerCase();
+  const rows = f ? logLines.filter(l => l.toLowerCase().includes(f)) : logLines;
+  pre.innerHTML = rows.length
+    ? rows.map((l, i) => `<div class="log-row ${logClass(l)}"><span class="log-n">${i + 1}</span><span class="log-t">${esc(l)}</span></div>`).join('')
+    : `<div class="text-zinc-500 p-4 text-sm">${logLines.length ? 'No lines match your search.' : 'Waiting for output. Build and runtime logs appear here as they happen.'}</div>`;
+  const c = $('#logCount'); if (c) c.textContent = `· ${rows.length} of ${logLines.length} lines`;
+  if (logAuto) pre.scrollTop = pre.scrollHeight;
+}
+async function streamLogs(id) {
+  if (logCtl) logCtl.abort(); const ctl = logCtl = new AbortController();
+  const handle = ev => {
+    if (ev.lines) logLines = ev.lines.slice();
+    if (ev.line !== undefined) logLines.push(ev.line);
+    if (logLines.length > 3000) logLines.splice(0, logLines.length - 3000);
+    if (ev.lines || ev.line !== undefined) renderLogs();
+  };
+  while (!ctl.signal.aborted) {
+    try {
+      const res = await fetch(API_BASE + `/api/projects/${id}/logs/stream`, { headers: { Authorization: 'Bearer ' + token }, signal: ctl.signal });
+      if (!res.ok || !res.body) throw new Error('stream');
+      const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const line = chunk.split('\n').find(x => x.startsWith('data: ')); if (line) { try { handle(JSON.parse(line.slice(6))); } catch {} } }
+      }
+    } catch { if (ctl.signal.aborted) return; }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+function projectHead(p) {
+  const tab = parseHash().q.get('tab') || 'logs';
+  const tabs = [['logs', 'Logs'], ['env', 'Environment'], ['settings', 'Settings']];
+  const hasWeb = p.kind === 'static' || p.exposeWeb;
+  const svc = p.kind === 'service' ? (p.desired === 'stopped' ? `<button class="${btn2}" onclick="projAction('start')"><i class="fas fa-play"></i> Start</button>` : `<button class="${btn2}" onclick="projAction('stop')"><i class="fas fa-stop"></i> Stop</button>`) : '';
+  const stat = (i, l, v) => `<div class="${card} px-4 py-3"><div class="text-[11px] text-zinc-500 flex items-center gap-1.5"><i class="${i}"></i>${l}</div><div class="text-sm font-semibold mt-0.5 truncate">${v}</div></div>`;
+  return `
+  <div class="flex flex-wrap items-start justify-between gap-4 mb-6">
+    <div class="min-w-0">
+      <div class="flex items-center gap-3 flex-wrap"><h1 class="text-2xl font-bold truncate">${esc(p.name)}</h1>${pill(p.status)}</div>
+      <div class="text-sm text-zinc-500 mt-1"><i class="fab fa-github"></i> ${esc(p.repo)}${p.branch ? ' · ' + esc(p.branch) : ''} · ${esc(p.framework || p.kind)}</div>
+      ${hasWeb ? `<a class="block text-sm text-emerald-500 hover:underline break-all mt-2" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url.replace(/^https?:\/\//, ''))}</a>` : ''}
+      ${hasWeb && p.pathUrl ? `<div class="text-xs text-zinc-500 mt-1 break-all">Backup link: ${esc(location.host + p.pathUrl)}</div>` : ''}
+      ${p.status === 'suspended' ? `<p class="text-sm text-red-500 mt-2">${p.suspendedBy === 'admin' ? 'An admin turned this project off.' : 'Paused because the trial or payment ended. <a class="underline" href="#/billing">Pay to turn it on</a>.'}</p>` : ''}
+      ${p.lastError && p.status === 'failed' ? `<p class="text-sm text-red-500 mt-2 break-words">${esc(p.lastError)}</p>` : ''}
+    </div>
+    <div class="flex gap-2 flex-wrap">${hasWeb ? `<a class="${btn2}" href="${esc(p.url)}" target="_blank" rel="noopener"><i class="fas fa-arrow-up-right-from-square"></i> Visit</a>` : ''}${svc}<button class="${btn}" onclick="projAction('deploy')"><i class="fas fa-rotate"></i> Redeploy</button></div>
+  </div>
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+    ${stat('fas fa-clock', 'Last deploy', p.lastDeployAt ? ago(p.lastDeployAt) : 'never')}
+    ${stat('fas fa-hard-drive', 'Size', fmtB(p.sizeBytes))}
+    ${stat('fas fa-heart-pulse', p.kind === 'service' ? 'Uptime' : 'Files', p.kind === 'service' ? (p.running ? fmtUp(p.uptimeSec) : 'not running') : `${p.files || 0} files`)}
+    ${stat('fas fa-rotate-left', 'Restarts', String(p.restarts || 0))}
+  </div>
+  <div class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800 mb-6">${tabs.map(t => `<a href="#/project/${p.id}?tab=${t[0]}" class="px-4 py-2 text-sm -mb-px border-b-2 ${tab === t[0] ? 'border-emerald-500 font-medium' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}">${t[1]}</a>`).join('')}</div>`;
+}
+async function projAction(a) {
+  try { curProject = await api(`/projects/${curProject.id}/${a}`, { method: 'POST' }); toast(a === 'deploy' ? 'Deployment started' : 'Done'); projectView(); }
+  catch (e) { toast(e.message, true); if (e.status === 402) location.hash = '#/billing'; }
+}
+async function projectView() {
+  stopAll();
+  if (!(await requireAuth())) return;
+  const { parts, q } = parseHash(), id = parts[1], tab = q.get('tab') || 'logs';
+  try { curProject = await api('/projects/' + id); } catch (e) { toast(e.message, true); location.hash = '#/dashboard'; return; }
+  const p = curProject;
+  appShell(`${projectHead(p)}<div id="tabbody"></div>`);
+  const body = $('#tabbody');
+  if (tab === 'logs') {
+    logLines = [];
+    body.innerHTML = `<div class="${card} overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
+        <div class="flex items-center gap-2 text-xs text-zinc-500"><span class="h-2 w-2 rounded-full bg-emerald-500 pulse"></span> Live output <span id="logCount"></span></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="logSearch" placeholder="Search logs…" class="${inp} !w-44 !py-1.5 !text-xs">
+          <button id="logAuto" class="${btn2} !py-1.5 !text-xs">Auto-scroll: on</button>
+          <button id="logCopy" class="${btn2} !py-1.5 !text-xs"><i class="fas fa-copy"></i> Copy</button>
+        </div>
+      </div>
+      <pre id="logs" class="bg-black h-[30rem] overflow-auto p-4 text-zinc-300 whitespace-normal"></pre>
+    </div>`;
+    $('#logSearch').value = logFilter;
+    $('#logSearch').oninput = e => { logFilter = e.target.value; renderLogs(); };
+    $('#logAuto').textContent = 'Auto-scroll: ' + (logAuto ? 'on' : 'off');
+    $('#logAuto').onclick = e => { logAuto = !logAuto; e.target.textContent = 'Auto-scroll: ' + (logAuto ? 'on' : 'off'); if (logAuto) renderLogs(); };
+    $('#logCopy').onclick = async () => { try { await navigator.clipboard.writeText(logLines.join('\n')); toast('Logs copied'); } catch { toast('Could not copy. Select the text and copy it manually.', true); } };
+    renderLogs();
+    streamLogs(id);
+    pollT = setInterval(async () => {
+      try {
+        const np = await api('/projects/' + id);
+        if (np.status !== curProject.status || np.url !== curProject.url) {
+          if (np.status === 'live' && curProject.status !== 'live') toast('🎉 Your site is live: ' + np.url.replace(/^https?:\/\//, ''));
+          projectView();
+        }
+      } catch {}
+    }, 3000);
+  } else if (tab === 'env') {
+    let vars = []; try { vars = (await api(`/projects/${id}/env`)).vars; } catch {}
+    body.innerHTML = `<div class="${card} p-6 max-w-3xl"><h2 class="font-medium mb-1">Environment variables</h2><p class="text-xs text-zinc-500 mb-4">Saved values are hidden. Type a new value to replace one, or leave it empty to keep it. Changes apply on the next deployment.</p><form id="f">${envEditor(vars)}<div class="flex flex-wrap gap-2 mt-5"><button class="${btn}">Save</button><button type="button" class="${btn2}" id="saveDeploy">Save &amp; redeploy</button></div></form></div>`;
+    const save = async redeploy => { try { await api(`/projects/${id}/env`, { method: 'PUT', body: { vars: readEnv() } }); toast('Saved'); if (redeploy) { await api(`/projects/${id}/deploy`, { method: 'POST' }); location.hash = `#/project/${id}?tab=logs`; } else projectView(); } catch (e) { toast(e.message, true); } };
+    $('#f').onsubmit = e => { e.preventDefault(); save(false); }; $('#saveDeploy').onclick = () => save(true);
+  } else {
+    const type = typeOf(p);
+    body.innerHTML = `<div class="max-w-3xl space-y-6"><form id="f" class="${card} p-6 space-y-4"><h2 class="font-medium">Project settings</h2>
+      <div class="grid sm:grid-cols-2 gap-3"><div><label class="${lbl}">Name</label><input class="${inp}" id="s_name" value="${esc(p.name)}" maxlength="40" required></div><div><label class="${lbl}">Branch</label><input class="${inp}" id="s_branch" value="${esc(p.branch)}"></div></div>
+      <div><label class="${lbl}">Project type</label>${typeSelect(type)}</div>${cmdFields(p, type)}
+      <div class="flex flex-wrap gap-2"><button class="${btn}">Save</button><button type="button" class="${btn2}" id="saveDeploy">Save &amp; redeploy</button></div></form>
+      <div class="${card} p-6 !border-red-500/40"><h2 class="font-medium text-red-500 mb-1">Delete project</h2><p class="text-sm text-zinc-500 mb-4">This removes the project, its files and its address. It cannot be undone.</p><button class="${btnDanger}" id="del">Delete this project</button></div></div>`;
+    bindType();
+    const save = async redeploy => { try { await api('/projects/' + id, { method: 'PATCH', body: { name: $('#s_name').value, branch: $('#s_branch').value.trim(), ...readCmds() } }); toast('Saved'); if (redeploy) { await api(`/projects/${id}/deploy`, { method: 'POST' }); location.hash = `#/project/${id}?tab=logs`; } else projectView(); } catch (e) { toast(e.message, true); } };
+    $('#f').onsubmit = e => { e.preventDefault(); save(false); }; $('#saveDeploy').onclick = () => save(true);
+    $('#del').onclick = async () => { if (!confirm(`Delete "${p.name}" permanently?`)) return; try { await api('/projects/' + id, { method: 'DELETE' }); toast('Project deleted'); location.hash = '#/dashboard'; } catch (e) { toast(e.message, true); } };
+  }
+}
+
+/* ===================== billing + settings ===================== */
+async function billingView() {
+  if (!(await requireAuth())) return;
+  const q = parseHash().q, exp = me.paidUntil || me.trialEndsAt;
+  const row = (a, b) => `<div class="flex justify-between py-3 border-t border-zinc-200 dark:border-zinc-800 first:border-0"><span class="text-zinc-500">${a}</span><span class="font-medium">${b}</span></div>`;
+  appShell(`<div class="max-w-xl mx-auto"><h1 class="text-2xl font-semibold mb-6">Billing</h1>
+    ${q.get('paid') === '1' ? `<div class="${card} p-4 mb-4 !border-emerald-500 text-sm">✅ Payment received. Your projects are coming back online.</div>` : q.get('paid') === '0' ? `<div class="${card} p-4 mb-4 !border-red-500 text-sm">Payment not confirmed yet. If you have paid, refresh in a minute.</div>` : ''}
+    <div class="${card} px-6 py-2">${row('Status', pill(me.status === 'paid' ? 'live' : me.status === 'trial' ? 'building' : 'suspended').replace(/>[^<]*<\/span>$/, `>${esc(me.status)}</span>`))}${row('Days left', me.daysLeft)}${row('Expires', exp ? new Date(exp).toLocaleDateString() : '-')}${row('Plan', `KES ${esc(me.price)} / month`)}${row('Storage', `${fmtB(me.storage.usedBytes)} of ${fmtB(me.storage.quotaBytes)}`)}</div>
+    <button id="pay" class="${btn} w-full !py-3 mt-5">Pay KES ${esc(me.price)} with M-Pesa or card</button><p class="text-xs text-zinc-500 mt-3">Secure payment by Paystack. Each payment adds 30 days on top of what you have left, and switches your projects back on.</p></div>`);
+  $('#pay').onclick = async e => { e.target.disabled = true; try { location.href = (await api('/billing/pay', { method: 'POST', body: { returnTo: sessionStorage.getItem('mh_return') || '#/billing' } })).url; } catch (err) { toast(err.message, true); e.target.disabled = false; } };
+}
+async function settingsView() {
+  if (!(await requireAuth())) return;
+  const dark = document.documentElement.classList.contains('dark');
+  appShell(`<div class="max-w-xl mx-auto space-y-5"><h1 class="text-2xl font-semibold">Settings</h1>
+    <form id="fn" class="${card} p-6 space-y-3"><h2 class="font-medium">Profile</h2><div><label class="${lbl}">Display name</label><input class="${inp}" id="dn" maxlength="40" value="${esc(me.displayName)}" required></div><div><label class="${lbl}">Email</label><input class="${inp} opacity-60" value="${esc(me.email)}" disabled></div><button class="${btn}">Save</button></form>
+    <div class="${card} p-6"><h2 class="font-medium mb-2">GitHub</h2>${me.github.connected ? `<p class="text-sm text-zinc-500 mb-3">Connected as <b>${esc(me.github.login || '')}</b>.</p><button class="${btn2}" id="gdis">Disconnect</button>` : `<p class="text-sm text-zinc-500 mb-3">Not connected.</p><a class="${btn2}" href="#/new"><i class="fab fa-github"></i> Connect GitHub</a>`}</div>
+    <form id="fp" class="${card} p-6 space-y-3"><h2 class="font-medium">${me.hasPassword ? 'Change password' : 'Set a password'}</h2>${me.hasPassword ? `<input class="${inp}" type="password" id="cp" placeholder="Current password" required autocomplete="current-password">` : '<p class="text-xs text-zinc-500">You signed up with GitHub. Add a password to log in with email as well.</p>'}<input class="${inp}" type="password" id="np" placeholder="New password (at least 8 characters)" minlength="8" required autocomplete="new-password"><input class="${inp}" type="password" id="np2" placeholder="Confirm new password" required autocomplete="new-password"><button class="${btn}">Save password</button></form>
+    <div class="${card} p-6"><h2 class="font-medium mb-3">Appearance</h2><div class="flex gap-2"><button id="tl" class="${btn2} ${dark ? '' : '!border-emerald-500'}">☀️ Light</button><button id="td" class="${btn2} ${dark ? '!border-emerald-500' : ''}">🌙 Dark</button></div></div>
+    <form id="fd" class="${card} p-6 space-y-3 !border-red-500/40"><h2 class="font-medium text-red-500">Delete account</h2><p class="text-sm text-zinc-500">Permanently deletes your account and every project. This cannot be undone.</p><input class="${inp}" type="password" id="dp" placeholder="${me.hasPassword ? 'Confirm with your password' : 'Type your email address to confirm'}" required><button class="${btnDanger}">Delete my account</button></form></div>`);
+  $('#fn').onsubmit = async e => { e.preventDefault(); try { await api('/profile', { method: 'PUT', body: { displayName: $('#dn').value } }); toast('Saved'); await loadMe(); } catch (err) { toast(err.message, true); } };
+  if ($('#gdis')) $('#gdis').onclick = async () => { await api('/github/disconnect', { method: 'POST' }); toast('GitHub disconnected'); settingsView(); };
+  $('#fp').onsubmit = async e => { e.preventDefault(); if ($('#np').value !== $('#np2').value) return toast('Passwords do not match', true); try { await api('/settings/password', { method: 'POST', body: { currentPassword: $('#cp') ? $('#cp').value : '', newPassword: $('#np').value } }); toast('Password saved'); settingsView(); } catch (err) { toast(err.message, true); } };
+  $('#tl').onclick = () => { setTheme(false); settingsView(); }; $('#td').onclick = () => { setTheme(true); settingsView(); };
+  $('#fd').onsubmit = async e => { e.preventDefault(); if (!confirm('Delete your account permanently?')) return; try { await api('/account', { method: 'DELETE', body: { password: $('#dp').value } }); toast('Account deleted'); logout(); } catch (err) { toast(err.message, true); } };
+}
+
+/* ===================== admin ===================== */
+function adminLogout() { atoken = null; sessionStorage.removeItem('mh_admin'); adminView(); }
+async function adminView() {
+  if (!atoken) {
+    const unset = health && health.adminConfigured === false;
+    adminShell(`<div class="max-w-sm mx-auto py-16"><div class="${card} p-8"><h1 class="text-xl font-semibold text-center mb-6">Admin log in</h1>
+      ${unset ? '<p class="mb-4 text-sm text-amber-500">No admin password is set yet. Create one below with your server key.</p>' : ''}
+      <form id="f" class="space-y-3"><input class="${inp}" type="password" id="pw" placeholder="Admin password" required><button class="${btn} w-full">Log in</button></form>
+      <button type="button" class="mt-5 text-xs text-zinc-500 underline" id="showSetup">${unset ? 'Create' : 'First time or forgot the password? Set'} the admin password</button>
+      <form id="setup" class="${unset ? '' : 'hidden'} mt-4 space-y-3 border-t border-zinc-200 dark:border-zinc-800 pt-4">
+        <p class="text-xs text-zinc-500">Server key = the value of <b>JWT_SECRET</b> in your Render environment. It proves you own this server.</p>
+        <input class="${inp}" type="password" id="sk" placeholder="Server key (JWT_SECRET)" required autocomplete="off">
+        <input class="${inp}" type="password" id="np" placeholder="New admin password (at least 8 characters)" minlength="8" required autocomplete="new-password">
+        <button class="${btn} w-full">Save and log in</button></form></div></div>`);
+    $('#f').onsubmit = async e => { e.preventDefault(); try { atoken = (await api('/admin/login', { method: 'POST', body: { password: $('#pw').value } }, null)).token; sessionStorage.setItem('mh_admin', atoken); adminView(); } catch (err) { toast(err.message, true); } };
+    $('#showSetup').onclick = () => $('#setup').classList.toggle('hidden');
+    $('#setup').onsubmit = async e => { e.preventDefault(); try { atoken = (await api('/admin/setup', { method: 'POST', body: { setupKey: $('#sk').value, password: $('#np').value } }, null)).token; sessionStorage.setItem('mh_admin', atoken); toast('Admin password saved'); adminView(); } catch (err) { toast(err.message, true); } };
+    return;
+  }
+  let d;
+  try { d = await api('/admin/overview', {}, atoken); }
+  catch (e) {
+    if (e.status === 401) { atoken = null; sessionStorage.removeItem('mh_admin'); toast('Admin session expired. Please log in again.', true); return adminView(); }
+    adminShell(`<div class="max-w-md mx-auto py-16 text-center"><h1 class="text-xl font-semibold mb-2">Could not load the admin panel</h1><p class="text-sm text-red-500 mb-4">${esc(e.message)}</p><button class="${btn}" onclick="adminView()">Try again</button></div>`); return;
+  }
+  await checkHealth();
+  const s = d.stats, st = d.settings, stat = (a, b) => `<div class="${card} p-4"><div class="text-xs text-zinc-500">${a}</div><div class="text-xl font-semibold mt-1">${b}</div></div>`;
+  const th = 'text-left text-xs text-zinc-500 font-normal py-2 pr-4', td = 'py-2 pr-4 text-sm';
+  const warn = [];
+  if (health && !health.persistentDb) warn.push('The database is a local file. Accounts and projects are lost whenever the server restarts. Set MONGODB_URI.');
+  if (health && !health.githubConfigured) warn.push('GitHub login is not configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.');
+  if (health && !health.baseDomain) warn.push('BASE_DOMAIN is not set, so sites use /s/name addresses instead of name.yourdomain.');
+  if (health && health.requireVerify && health.mail === 'none') warn.push('Email verification is required but email sending is not configured.');
+  if (health && health.githubConfigured) warn.push('GitHub OAuth callback URL (must match EXACTLY in your GitHub OAuth App): ' + health.githubCallback);
+  if (health && !health.baseUrlSet) warn.push('BASE_URL is not set. The address is detected automatically, but set BASE_URL to your public https address to be safe.');
+  adminShell(`<div class="space-y-8"><h1 class="text-2xl font-semibold">Admin</h1>${warn.map(w => `<div class="${card} px-4 py-3 text-sm text-amber-500 !border-amber-500/50 break-all">⚠ ${esc(w)}</div>`).join('')}
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">${stat('Users', s.users)}${stat('Free trial', s.trial)}${stat('Paid', s.paid)}${stat('Expired', s.expired)}${stat('Projects', `${s.live} live / ${s.projects}`)}${stat('Storage used', fmtB(s.usedBytes))}${stat('Blocked', s.blocked)}${stat('Revenue', 'KES ' + s.revenue)}</div>
+    <section class="${card} p-6"><h2 class="font-medium mb-1">Sites address</h2><p class="text-sm text-zinc-500 mb-3">Every project gets <b>name.${esc((health && health.baseDomain) || 'your-domain')}</b> automatically. Press the button to test that the wildcard address reaches this server.</p><button class="${btn2}" onclick="checkDomain()">Test sites address</button><p id="domres" class="text-sm mt-3"></p></section>
+    <section class="${card} p-6"><h2 class="font-medium mb-1">Price, trial and storage</h2><p class="text-sm text-zinc-500 mb-4">Changes apply to new payments and sign-ups. Time people already paid for is not affected. Per-user storage can be edited in the table below.</p>
+      <form id="fs" class="grid sm:grid-cols-4 gap-3 items-end"><div><label class="${lbl}">Monthly price (KES)</label><input class="${inp}" type="number" min="10" id="sp" value="${esc(st.price)}" required></div><div><label class="${lbl}">Free trial (days)</label><input class="${inp}" type="number" min="0" max="90" id="sd" value="${esc(st.trialDays)}" required></div><div><label class="${lbl}">Default storage (GB)</label><input class="${inp}" type="number" min="0.1" step="any" id="sg" value="${esc(st.storageGB)}" required></div><button class="${btn}">Save</button>
+        <label class="flex items-center gap-2 text-sm sm:col-span-4"><input type="checkbox" id="sv" ${st.requireVerify ? 'checked' : ''}> Require email verification <span class="text-xs text-zinc-500">(turn on only when email sending works, otherwise nobody can sign up)</span></label></form></section>
+    <section><h2 class="font-medium mb-3">Users</h2><div class="${card} p-4 overflow-x-auto"><table class="w-full"><tr><th class="${th}">Email</th><th class="${th}">Status</th><th class="${th}">Days</th><th class="${th}">Projects</th><th class="${th}">Storage</th><th class="${th}"></th></tr>
+    ${d.users.map(u => `<tr class="border-t border-zinc-200 dark:border-zinc-800"><td class="${td}">${esc(u.email)}${u.github ? ` <span class="text-xs text-zinc-500"><i class="fab fa-github"></i> ${esc(u.github)}</span>` : ''}</td><td class="${td}">${esc(u.status)}</td><td class="${td}">${u.daysLeft}</td><td class="${td}">${u.projects}</td><td class="${td}">${fmtB(u.usedBytes)} / ${fmtB(u.quotaBytes)}</td><td class="${td}"><div class="flex gap-2 flex-wrap">${u.status === 'unverified' ? `<button class="${btn2}" onclick="adm('/users/${u.id}/verify',{})">Verify</button>` : ''}<button class="${btn2}" onclick="editStorage('${u.id}')">Storage</button><button class="${btn2}" onclick="adm('/users/${u.id}/block',{blocked:${!u.blocked}})">${u.blocked ? 'Unblock' : 'Block'}</button><button class="${btn2}" onclick="adm('/users/${u.id}/extend',{days:30})">+30d</button></div></td></tr>`).join('')}</table></div></section>
+    <section><h2 class="font-medium mb-3">Projects</h2><div class="${card} p-4 overflow-x-auto"><table class="w-full"><tr><th class="${th}">Name</th><th class="${th}">Owner</th><th class="${th}">Type</th><th class="${th}">Status</th><th class="${th}">Size</th><th class="${th}"></th></tr>
+    ${d.projects.map(p => `<tr class="border-t border-zinc-200 dark:border-zinc-800"><td class="${td}"><a class="hover:underline text-emerald-500" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a></td><td class="${td}">${esc(p.owner)}</td><td class="${td}">${esc(p.kind)}</td><td class="${td}">${pill(p.status)}</td><td class="${td}">${fmtB(p.sizeBytes)}</td><td class="${td}"><div class="flex gap-2"><button class="${btn2}" onclick="adm('/projects/${p.id}/suspend',{suspended:${p.suspendedBy !== 'admin'}})">${p.suspendedBy === 'admin' ? 'Turn on' : 'Turn off'}</button><button class="${btnDanger}" onclick="if(confirm('Delete this project permanently?'))adm('/projects/${p.id}',null,'DELETE')">Delete</button></div></td></tr>`).join('')}</table></div></section>
+    <section><h2 class="font-medium mb-3">Payments</h2><div class="${card} p-4 overflow-x-auto"><table class="w-full"><tr><th class="${th}">Date</th><th class="${th}">Email</th><th class="${th}">Amount</th><th class="${th}">Channel</th></tr>
+    ${d.payments.map(p => `<tr class="border-t border-zinc-200 dark:border-zinc-800"><td class="${td}">${new Date(p.at).toLocaleString()}</td><td class="${td}">${esc(p.email)}</td><td class="${td}">KES ${esc(p.amount)}</td><td class="${td}">${esc(p.channel)}</td></tr>`).join('') || `<tr><td class="${td} text-zinc-500" colspan="4">No payments yet</td></tr>`}</table></div></section></div>`);
+  $('#fs').onsubmit = async e => { e.preventDefault(); try { const r = await api('/admin/settings', { method: 'PUT', body: { price: $('#sp').value, trialDays: $('#sd').value, storageGB: $('#sg').value, requireVerify: $('#sv').checked } }, atoken); cfg = { ...cfg, ...r }; toast('Saved'); } catch (err) { toast(err.message, true); } };
+}
+async function checkDomain() {
+  const el = $('#domres'); if (el) { el.className = 'text-sm mt-3 text-zinc-500'; el.textContent = 'Testing…'; }
+  try { const r = await api('/admin/check-domain', {}, atoken); if (el) { el.className = 'text-sm mt-3 ' + (r.ok ? 'text-emerald-500' : 'text-red-500'); el.textContent = (r.ok ? '✅ ' : '⚠ ') + r.message; } }
+  catch (e) { if (el) { el.className = 'text-sm mt-3 text-red-500'; el.textContent = e.message; } }
+}
+async function adm(path, body, method) { try { await api('/admin' + path, { method: method || 'POST', body }, atoken); toast('Done'); adminView(); } catch (e) { toast(e.message, true); } }
+function editStorage(id) { const v = prompt('Storage for this user in GB (leave empty to use the default):'); if (v === null) return; adm(`/users/${id}/storage`, { gb: v.trim() === '' ? null : Number(v) }); }
+
+/* ===================== router ===================== */
+function route() {
+  stopAll(); $('#modal').innerHTML = '';
+  const { path, parts, q: pq } = parseHash(); window.scrollTo(0, 0);
+  // Remember where the user was, so after Paystack payment we send them back there.
+  if (path !== '#/billing' && path !== '#/login' && path !== '#/signup') sessionStorage.setItem('mh_return', location.hash);
+  // Show the payment result on whatever page the user was returned to (the billing page shows its own message).
+  if (pq.get('paid') && path !== '#/billing') {
+    if (pq.get('paid') === '1') toast('Payment received. Your projects are coming back online.');
+    else toast('Payment not confirmed yet. If you have paid, refresh in a minute.', true);
+  }
+  if (token && (path === '#/login' || path === '#/signup')) { location.hash = '#/dashboard'; return; }
+  const R = { '': landing, about: aboutView, login: () => authView('login'), signup: () => authView('signup'), verify: verifyView, oauth: oauthView, dashboard: dashboardView, new: () => parts[1] === 'configure' ? configureView() : newView(), project: () => projectView(), billing: billingView, settings: settingsView, admin: adminView };
+  (R[parts[0] || ''] || landing)();
+}
+addEventListener('hashchange', route);
+Promise.all([loadCfg(), checkHealth()]).finally(route);
+setInterval(checkHealth, 60000);
+</script>
+<script>
+  // Build stamp: change this text every time you push. Open apps compare it with the server and reload themselves.
+  const BUILD = '2026-12-02-b';
+
+  // Makes the site installable (Chrome menu: Install app / Add to Home screen) and keeps the shell available offline.
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  }
+
+  // Auto refresh: when a newer build is on the server, reload the page so users get the new version without reinstalling.
+  async function checkForUpdate() {
+    if (document.visibilityState !== 'visible') return;
+    const busy = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (busy) return; // never reload while someone is typing
+    try {
+      const r = await fetch('/index.html?check=' + Date.now(), { cache: 'no-store' });
+      const m = (await r.text()).match(/const BUILD = '([^']+)'/);
+      if (m && m[1] !== BUILD) location.reload();
+    } catch {}
+  }
+  setInterval(checkForUpdate, 120000);
+  document.addEventListener('visibilitychange', checkForUpdate);
+  addEventListener('online', checkForUpdate);
+</script>
+</body>
+</html>
