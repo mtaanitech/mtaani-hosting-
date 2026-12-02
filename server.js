@@ -583,13 +583,24 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   res.status(500).json({ error: 'Server error. Please try again.' });
 });
 
+/* ---------- keep-alive (Render free sleeps after 15 idle minutes) ---------- */
+// Pings this server's own public address every 10 minutes. Each ping is a real incoming request, so Render stays awake.
+// Turn off with KEEP_ALIVE=0.
+function keepAlive() {
+  const url = (process.env.RENDER_EXTERNAL_URL || process.env.BASE_URL || '').replace(/\/$/, '');
+  if (!url || process.env.KEEP_ALIVE === '0') return console.log('Keep-alive: off');
+  const ping = () => fetch(url + '/api/health', { headers: { 'User-Agent': 'MtaaniHost-keepalive' } }).then(() => {}).catch(() => {});
+  setInterval(ping, 10 * 60000).unref();
+  console.log('Keep-alive: pinging ' + url + ' every 10 minutes');
+}
+
 /* ---------- start ---------- */
 (async () => {
   try { await init(); } catch (e) { console.error('Could not connect to the database:', e.message); process.exit(1); }
   console.log('Database: ' + (mode() === 'postgres' ? 'Postgres (Render)' : 'local JSON file (NOT persistent on Render free - set DATABASE_URL)'));
   console.log('Mail: ' + mailMode + ' | email verification: ' + (requireVerify() ? 'REQUIRED' : 'off') + ' | human check: ' + (TURNSTILE_ON ? 'Turnstile' : 'math') + ' | GitHub OAuth: ' + (GH_ID && GH_SECRET ? 'configured' : 'NOT configured') + ' | static storage: ' + E.storeMode());
   if (ADMIN_ENV) console.log('Admin password: set via ADMIN_PASSWORD'); else console.warn('ADMIN PASSWORD (temporary, changes on every restart): ' + ADMIN_PASSWORD + '  <- set ADMIN_PASSWORD to choose your own');
-  const server = app.listen(PORT, () => { console.log('MtaaniHost v2 listening on ' + PORT); E.boot(); });
+  const server = app.listen(PORT, () => { console.log('MtaaniHost v2 listening on ' + PORT); E.boot(); keepAlive(); });
   setInterval(E.enforce, 60000).unref();
   const bye = async () => { server.close(); await close(); process.exit(0); };
   process.on('SIGTERM', bye); process.on('SIGINT', bye);
