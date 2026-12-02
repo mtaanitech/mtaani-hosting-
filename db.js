@@ -12,7 +12,7 @@ const COLS = ['users', 'projects', 'payments']; // arrays of documents, each wit
 const db = { users: [], projects: [], payments: [], settings: {}, pending: {} };
 let mode = 'json', pool = null, hashes = {}, kvHash = {}, timer = null, flushing = null, again = false;
 
-// Render's internal database URL has no domain and needs no SSL; external hosts need SSL.
+// Render's internal database URL needs no SSL; external hosts usually need it.
 // Override with DATABASE_SSL=1 (force on) or DATABASE_SSL=0 (force off).
 function sslFor(url) {
   if (process.env.DATABASE_SSL === '1') return { rejectUnauthorized: false };
