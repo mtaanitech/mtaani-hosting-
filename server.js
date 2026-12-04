@@ -22,9 +22,22 @@ const GH_ID = (process.env.GITHUB_CLIENT_ID || '').trim(), GH_SECRET = (process.
 const TURNSTILE_SECRET = (process.env.TURNSTILE_SECRET || '').trim(), TURNSTILE_SITE_KEY = (process.env.TURNSTILE_SITE_KEY || '').trim();
 const TURNSTILE_ON = !!(TURNSTILE_SECRET && TURNSTILE_SITE_KEY);
 const MAX_PROJECTS = Number(process.env.MAX_PROJECTS || 10);
+// Public sign-up is CLOSED unless SIGNUP_OPEN=1. Accounts are then created by the admin.
+const SIGNUP_OPEN = process.env.SIGNUP_OPEN === '1';
 const RESERVED = ['www', 'app', 'api', 'admin', 'mail', 'static', 's', 'dashboard', 'login', 'status'];
 const RESERVED_ENV = ['PORT', 'PATH', 'HOME'];
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+const dns = require('dns').promises;
+const RENDER_KEY = (process.env.RENDER_API_KEY || '').trim(), RENDER_SVC = (process.env.RENDER_SERVICE_ID || '').trim();
+const DOMAIN_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const MAX_DOMAINS = 5;
+// Customers point their CNAME to this host (our Render address), so Render can serve their domain with HTTPS.
+const CNAME_TARGET = (() => { try { return new URL(process.env.RENDER_EXTERNAL_URL || BASE_URL).hostname.toLowerCase(); } catch { return ''; } })();
+const renderApi = async (method, p, body) => {
+  const r = await fetch('https://api.render.com/v1' + p, { method, headers: { Authorization: 'Bearer ' + RENDER_KEY, 'Content-Type': 'application/json', Accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  let json = null; try { json = await r.json(); } catch {}
+  return { ok: r.ok, status: r.status, json };
+};
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = msg => new HttpError(400, msg);
@@ -164,6 +177,13 @@ async function serveProject(slug, req, res) {
   if (!/\.[a-z0-9]{1,8}$/i.test(req.path)) { const idx = await E.storeGet(p, 'index.html'); if (idx) return sendObj(req, res, idx, 200); } // single-page apps
   res.status(404).send(pageHtml('404', 'This page does not exist.'));
 }
+app.use((req, res, next) => { // a customer's own verified domain -> their site
+  const host = (req.hostname || '').toLowerCase();
+  if (!host || req.path.startsWith('/api/') || (BASE_DOMAIN && host.endsWith('.' + BASE_DOMAIN))) return next();
+  const p = db.projects.find(x => (x.domains || []).some(d => d.host === host && d.verifiedAt));
+  if (!p) return next();
+  return serveProject(p.slug, req, res);
+});
 app.use((req, res, next) => {
   if (!BASE_DOMAIN) return next();
   const host = (req.hostname || '').toLowerCase();
@@ -207,7 +227,7 @@ app.use(express.json({ limit: '200kb' }));
 
 /* ---------- public config ---------- */
 app.get('/api/health', (req, res) => res.json({ ok: true, mail: mailMode, requireVerify: requireVerify(), baseUrlSet: !!process.env.BASE_URL, githubCallback: `${baseOf(req)}/api/github/callback`, adminConfigured: !!ADMIN_ENV || !!db.settings.adminHash, githubConfigured: !!(GH_ID && GH_SECRET), storage: E.storeMode(), persistentDb: mode() !== 'json', baseDomain: BASE_DOMAIN || null }));
-app.get('/api/config', (req, res) => res.json({ price: E.getPrice(), trialDays: E.getTrialDays(), storageGB: E.getStorageGB(), currency: 'KES', human: TURNSTILE_ON ? 'turnstile' : 'math', turnstileSiteKey: TURNSTILE_ON ? TURNSTILE_SITE_KEY : '', github: !!(GH_ID && GH_SECRET), baseDomain: BASE_DOMAIN || null }));
+app.get('/api/config', (req, res) => res.json({ price: E.getPrice(), trialDays: E.getTrialDays(), storageGB: E.getStorageGB(), currency: 'KES', human: TURNSTILE_ON ? 'turnstile' : 'math', turnstileSiteKey: TURNSTILE_ON ? TURNSTILE_SITE_KEY : '', github: !!(GH_ID && GH_SECRET), baseDomain: BASE_DOMAIN || null, signupOpen: SIGNUP_OPEN, cnameTarget: CNAME_TARGET }));
 app.get('/api/human', limiter(60, 15 * 60000), (req, res) => {
   if (TURNSTILE_ON) return res.json({ type: 'turnstile' });
   const a = crypto.randomInt(2, 10), b = crypto.randomInt(2, 10), n = uid(), exp = now() + 5 * 60000;
@@ -232,6 +252,7 @@ const tokenFor = u => jwt.sign({ id: u.id, role: 'user' }, JWT_SECRET, { expires
 const activate = u => { if (!u.verified) { u.verified = true; u.trialEndsAt = now() + E.getTrialDays() * DAY; } u.code = null; };
 
 app.post('/api/auth/signup', authLimit, async (req, res) => {
+  if (!SIGNUP_OPEN) throw new HttpError(403, 'Sign-up is closed for now. Contact us to get an account.');
   if (!(await verifyHuman(req))) return res.status(400).json(HUMAN_FAIL);
   const email = String(req.body.email || '').trim().toLowerCase(), password = String(req.body.password || '');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('Invalid email');
@@ -304,6 +325,7 @@ app.get('/api/github/callback', async (req, res) => {
     if (!best) return fail('Your GitHub account has no verified email. Verify one on GitHub, then try again.');
     const email = best.email.toLowerCase();
     let u = db.users.find(x => x.githubId === me.json.id) || db.users.find(x => x.email === email);
+    if (!u && !SIGNUP_OPEN) return fail('Sign-up is closed for now. Contact us to get an account.');
     if (!u) { u = { id: uid(), email, verified: true, trialEndsAt: now() + E.getTrialDays() * DAY, paidUntil: 0, blocked: false, createdAt: now(), displayName: me.json.name || me.json.login }; db.users.push(u); }
     if (!u.githubId) { u.githubId = me.json.id; u.githubLogin = me.json.login; }
     activate(u); save();
@@ -347,7 +369,8 @@ function projectView(p) {
     url: BASE_DOMAIN ? `https://${p.slug}.${BASE_DOMAIN}` : `${BASE_URL}/s/${p.slug}/`,
     status: active ? p.status : 'suspended', desired: p.desired, suspendedBy: p.adminSuspended ? 'admin' : (!active ? 'billing' : null),
     lastError: p.lastError || null, lastDeployAt: p.lastDeployAt || null, sizeBytes: p.sizeBytes || 0, files: p.files || 0, restarts: p.restarts || 0, createdAt: p.createdAt,
-    running: E.isRunning(p.id), uptimeSec: E.startedAt(p.id) ? Math.floor((now() - E.startedAt(p.id)) / 1000) : 0
+    running: E.isRunning(p.id), uptimeSec: E.startedAt(p.id) ? Math.floor((now() - E.startedAt(p.id)) / 1000) : 0,
+    domains: (p.domains || []).map(d => ({ host: d.host, verified: !!d.verifiedAt, attached: !!d.attached }))
   };
 }
 const cmd = v => String(v ?? '').trim().slice(0, 500);
@@ -454,6 +477,48 @@ app.get('/api/projects/:id/logs/stream', auth, (req, res) => { // live tail (Ser
   req.on('close', () => { clearInterval(hb); off(); });
 });
 
+/* ---------- custom domains ---------- */
+app.post('/api/projects/:id/domains', auth, (req, res) => {
+  const p = ownProject(req);
+  const host = String(req.body.host || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!DOMAIN_RE.test(host)) throw bad('Enter a valid domain, for example www.yourdomain.co.ke');
+  if (BASE_DOMAIN && (host === BASE_DOMAIN || host.endsWith('.' + BASE_DOMAIN))) throw bad('That address belongs to MtaaniHost. Use your own domain.');
+  p.domains = p.domains || [];
+  if (p.domains.some(d => d.host === host)) throw bad('That domain is already added');
+  if (db.projects.some(x => (x.domains || []).some(d => d.host === host && d.verifiedAt))) throw bad('That domain is already connected to another project');
+  if (p.domains.length >= MAX_DOMAINS) throw bad(`You can add up to ${MAX_DOMAINS} domains per project`);
+  p.domains.push({ host, createdAt: now(), verifiedAt: null, attached: false });
+  save(); res.json(projectView(p));
+});
+app.post('/api/projects/:id/domains/:host/verify', auth, async (req, res) => {
+  const p = ownProject(req), host = String(req.params.host).toLowerCase();
+  const d = (p.domains || []).find(x => x.host === host);
+  if (!d) throw new HttpError(404, 'Domain not found');
+  if (!CNAME_TARGET) throw new HttpError(500, 'Server address is not known yet. Set RENDER_EXTERNAL_URL or BASE_URL.');
+  let found = [];
+  try { found = (await dns.resolveCname(host)).map(x => x.toLowerCase().replace(/\.$/, '')); } catch {}
+  if (!found.includes(CNAME_TARGET)) throw bad(found.length ? `The CNAME points to ${found[0]}, but it should point to ${CNAME_TARGET}` : 'No CNAME record found yet. DNS can take a few hours. Try again later.');
+  if (!d.verifiedAt) d.verifiedAt = now();
+  d.attached = false;
+  if (RENDER_KEY && RENDER_SVC) {
+    const r = await renderApi('POST', `/services/${RENDER_SVC}/custom-domains`, { name: host });
+    d.attached = r.ok || r.status === 409; // 409 means Render already has it
+    if (!d.attached) console.error('render custom domain failed', r.status, JSON.stringify(r.json).slice(0, 200));
+  }
+  save(); res.json(projectView(p));
+});
+app.delete('/api/projects/:id/domains/:host', auth, async (req, res) => {
+  const p = ownProject(req), host = String(req.params.host).toLowerCase();
+  const d = (p.domains || []).find(x => x.host === host);
+  if (!d) throw new HttpError(404, 'Domain not found');
+  if (RENDER_KEY && RENDER_SVC && d.attached) {
+    const l = await renderApi('GET', `/services/${RENDER_SVC}/custom-domains`);
+    const hit = Array.isArray(l.json) ? l.json.map(x => x.customDomain || x).find(x => x.name === host) : null;
+    if (hit && hit.id) await renderApi('DELETE', `/services/${RENDER_SVC}/custom-domains/${hit.id}`);
+  }
+  p.domains = p.domains.filter(x => x.host !== host); save(); res.json(projectView(p));
+});
+
 /* ---------- profile & settings ---------- */
 app.get('/api/profile', auth, (req, res) => {
   const mine = db.projects.filter(p => p.userId === req.user.id);
@@ -550,6 +615,16 @@ app.post('/api/admin/users/:id/block', adminAuth, (req, res) => {
   if (u.blocked) db.projects.filter(p => p.userId === u.id).forEach(p => E.stopService(p.id)); else resumeUser(u.id);
   res.json({ ok: true });
 });
+// Admin creates an account for a person (sign-up is closed). The person logs in with the email and password given.
+app.post('/api/admin/users/create', adminAuth, async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase(), password = String(req.body.password || '');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('Invalid email');
+  if (password.length < 8) throw bad('Password must be at least 8 characters');
+  if (db.users.find(x => x.email === email)) throw new HttpError(409, 'This email already has an account');
+  const u = { id: uid(), email, verified: true, trialEndsAt: now() + E.getTrialDays() * DAY, paidUntil: 0, blocked: false, createdAt: now(), passHash: await bcrypt.hash(password, 10) };
+  db.users.push(u); save();
+  res.json({ ok: true, id: u.id });
+});
 app.post('/api/admin/users/:id/verify', adminAuth, (req, res) => { activate(userById(req)); save(); res.json({ ok: true }); });
 app.post('/api/admin/users/:id/extend', adminAuth, (req, res) => {
   const u = userById(req), d = Math.min(365, Math.max(1, Number(req.body.days) || 30));
@@ -599,7 +674,7 @@ function keepAlive() {
   try { await init(); } catch (e) { console.error('Could not connect to the database:', e.message); process.exit(1); }
   console.log('Database: ' + (mode() === 'postgres' ? 'Postgres (Render)' : 'local JSON file (NOT persistent on Render free - set DATABASE_URL)'));
   console.log('Mail: ' + mailMode + ' | email verification: ' + (requireVerify() ? 'REQUIRED' : 'off') + ' | human check: ' + (TURNSTILE_ON ? 'Turnstile' : 'math') + ' | GitHub OAuth: ' + (GH_ID && GH_SECRET ? 'configured' : 'NOT configured') + ' | static storage: ' + E.storeMode());
-  if (ADMIN_ENV) console.log('Admin password: set via ADMIN_PASSWORD'); else console.warn('ADMIN PASSWORD (temporary, changes on every restart): ' + ADMIN_PASSWORD + '  <- set ADMIN_PASSWORD to choose your own');
+  if (ADMIN_ENV) console.log('Admin password: set via ADMIN_PASSWORD'); else console.log('Admin password: not set. Open /admin and choose one with the "Set the admin password" form (it asks for JWT_SECRET).');
   const server = app.listen(PORT, () => { console.log('MtaaniHost v2 listening on ' + PORT); E.boot(); keepAlive(); });
   setInterval(E.enforce, 60000).unref();
   const bye = async () => { server.close(); await close(); process.exit(0); };
