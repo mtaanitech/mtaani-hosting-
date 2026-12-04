@@ -646,6 +646,23 @@ app.delete('/api/admin/projects/:id', adminAuth, async (req, res) => {
   const p = anyProject(req); await E.removeProject(p); db.projects = db.projects.filter(x => x.id !== p.id); save(); res.json({ ok: true });
 });
 
+/* ---------- announcement popup ---------- */
+// Visitors see the active announcement once. Publishing a new one (new id) shows it again to everyone.
+app.get('/api/announcement', (req, res) => {
+  const a = db.settings.announcement;
+  res.json(a && a.active ? { id: a.id, title: a.title, body: a.body, link: a.link || '', tone: a.tone || 'info' } : null);
+});
+app.get('/api/admin/announcement', adminAuth, (req, res) => res.json(db.settings.announcement || {}));
+app.put('/api/admin/announcement', adminAuth, (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim().slice(0, 120), body = String(b.body || '').trim().slice(0, 1000), link = String(b.link || '').trim().slice(0, 300);
+  const tone = ['info', 'success', 'warning'].includes(b.tone) ? b.tone : 'info';
+  if (b.active && !title && !body) throw bad('Write a title or a message first');
+  if (link && !/^(https?:\/\/|#\/)/.test(link)) throw bad('The link must start with https:// or #/');
+  db.settings.announcement = { id: uid(), title, body, link, tone, active: !!b.active, updatedAt: now() };
+  save(); res.json(db.settings.announcement);
+});
+
 /* ---------- frontend + errors ---------- */
 app.get('/admin', (req, res) => res.redirect('/#/admin')); // short address for the admin panel
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
