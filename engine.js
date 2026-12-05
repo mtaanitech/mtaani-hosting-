@@ -65,7 +65,17 @@ function detectConfig(pkg, files = []) {
 
 /* ---------- live logs ---------- */
 const logBufs = new Map(), subs = new Map();
-const mask = s => String(s).replace(/(x-access-token:)[^@\s]+@/g, '$1***@');
+// Every secret value of the platform (JWT secret, database URL, Paystack, GitHub, mail keys...) is hidden in logs.
+// Only values of at least 8 characters are used, and public addresses (BASE_*, RENDER_*) are not hidden.
+const SECRET_VALUES = Object.entries(process.env)
+  .filter(([k, v]) => v && v.length >= 8 && /SECRET|PASSWORD|KEY|TOKEN|DATABASE|PSK|PASS/i.test(k) && !/^(BASE_|RENDER_)/.test(k))
+  .map(([, v]) => v)
+  .sort((a, b) => b.length - a.length);
+const mask = s => {
+  let out = String(s).replace(/(x-access-token:)[^@\s]+@/g, '$1***@');
+  for (const v of SECRET_VALUES) out = out.split(v).join('***');
+  return out;
+};
 function emit(id, ev) { for (const fn of subs.get(id) || []) { try { fn(ev); } catch {} } }
 function log(id, text) {
   const arr = logBufs.get(id) || [];
@@ -244,7 +254,7 @@ function pump() {
 }
 function enqueueDeploy(p) {
   if (inFlight.has(p.id)) return false; // already queued or building
-  inFlight.add(p.id); setStatus(p, 'queued');
+  inFlight.add(p.id); p._queuedAt = now(); setStatus(p, 'queued');
   const job = () => runDeploy(p); job.pid = p.id; queue.push(job); pump();
   return true;
 }
@@ -264,6 +274,8 @@ async function runDeploy(p) {
   const dir = path.join(WORK, id, 'd' + Date.now());
   prepareDir(path.dirname(dir), p.id);
   logBufs.set(id, []); p.lastError = null; setStatus(p, 'building');
+  const t0 = now(), took = label => log(id, `⏱ ${label}: ${((now() - t0) / 1000).toFixed(1)}s since start`);
+  if (p._queuedAt && t0 - p._queuedAt > 2000) log(id, `Waited ${((t0 - p._queuedAt) / 1000).toFixed(0)}s in the queue before this build started.`);
   log(id, `▲ Deploying ${p.repo || p.repoUrl} (${p.branch || 'default branch'})`);
   const quotaCheck = size => {
     if (!owner) return;
@@ -273,9 +285,12 @@ async function runDeploy(p) {
   try {
     if (await gitClone(p, token, dir) !== 0) throw new Error('Could not clone the repository. Check the name and branch. For private repositories, connect GitHub first.');
     rmrf(path.join(dir, '.git'));
+    took('repository downloaded');
     const env = buildEnv(p, dir, false);
     if (p.installCmd && await sh(p.installCmd, { cwd: dir, env, id, timeoutMs: 15 * 60000 }) !== 0) throw new Error('The install command failed.');
+    took('install finished');
     if (p.buildCmd && await sh(p.buildCmd, { cwd: dir, env, id, timeoutMs: 15 * 60000 }) !== 0) throw new Error('The build command failed.');
+    took('build finished');
     if (p.kind === 'static') {
       const out = resolveOutput(dir, p.outputDir);
       if (!out) throw new Error(`No index.html found in "${p.outputDir || '.'}". Set the correct Output Directory in the project settings.`);
@@ -292,6 +307,7 @@ async function runDeploy(p) {
       await startService(p);
       if (old && old !== dir) rmrf(old);
     }
+    took('uploaded and ready');
     p.lastDeployAt = now(); p.restarts = 0; log(id, '✔ Deployment ready');
     setStatus(p, 'live');
   } catch (e) {
