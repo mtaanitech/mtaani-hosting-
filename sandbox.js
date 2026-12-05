@@ -9,6 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const SHARED_NPM_CACHE = process.env.NPM_CACHE_DIR || path.join('/tmp', 'mh-npm-cache');
+fs.mkdirSync(SHARED_NPM_CACHE, { recursive: true });
 const NS_FLAGS = ['--user', '--map-root-user', '--pid', '--fork', '--kill-child', '--mount-proc'];
 
 // Probe once at startup: can this host create the namespaces? If not, do not pretend we are isolated.
@@ -39,12 +41,8 @@ function spawnJob(cmd, args, { cwd, env = {}, detached = true, id } = {}) {
     npm_config_update_notifier: 'false',
     ...env
   };
-  if (id) {
-    const key = crypto.createHash('sha256').update(String(id)).digest('hex').slice(0, 16);
-    const cache = path.join('/tmp', 'mh-npm', key);
-    fs.mkdirSync(cache, { recursive: true });
-    merged.npm_config_cache = cache; // npm cache is per project and writable
-  }
+  // One shared npm cache for all builds: packages already downloaded are reused, which makes installs much faster.
+  merged.npm_config_cache = SHARED_NPM_CACHE;
   const opts = { cwd, env: merged, detached, stdio: ['ignore', 'pipe', 'pipe'] };
   if (ENABLED) return spawn('unshare', [...NS_FLAGS, '--', cmd, ...args], opts);
   return spawn(cmd, args, opts);
