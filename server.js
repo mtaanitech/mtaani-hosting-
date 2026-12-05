@@ -7,6 +7,7 @@ const bcrypt = require('bcryptjs');
 const nodemailer = require('nodemailer');
 const { db, save, init, close, mode } = require('./db');
 const E = require('./engine');
+const DETECT = require('./detect');
 
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -22,8 +23,8 @@ const GH_ID = (process.env.GITHUB_CLIENT_ID || '').trim(), GH_SECRET = (process.
 const TURNSTILE_SECRET = (process.env.TURNSTILE_SECRET || '').trim(), TURNSTILE_SITE_KEY = (process.env.TURNSTILE_SITE_KEY || '').trim();
 const TURNSTILE_ON = !!(TURNSTILE_SECRET && TURNSTILE_SITE_KEY);
 const MAX_PROJECTS = Number(process.env.MAX_PROJECTS || 10);
-// Public sign-up is CLOSED unless SIGNUP_OPEN=1. Accounts are then created by the admin.
-const SIGNUP_OPEN = process.env.SIGNUP_OPEN === '1';
+// Public sign-up is OPEN by default. Set SIGNUP_OPEN=0 in the environment to close it.
+const SIGNUP_OPEN = process.env.SIGNUP_OPEN !== '0';
 const RESERVED = ['www', 'app', 'api', 'admin', 'mail', 'static', 's', 'dashboard', 'login', 'status'];
 const RESERVED_ENV = ['PORT', 'PATH', 'HOME'];
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
@@ -349,15 +350,19 @@ app.get('/api/github/detect', auth, async (req, res) => {
   if (info.status === 404) return res.status(404).json({ error: 'Repository not found. If it is private, connect GitHub first.', needConnect: !token });
   if (!info.ok) throw new HttpError(502, 'GitHub error ' + info.status);
   const branch = String(req.query.branch || '').trim() || info.json.default_branch;
-  const list = await ghApi(token, `/repos/${repo}/contents?ref=${enc(branch)}`);
-  if (!list.ok) throw new HttpError(404, `Branch "${branch}" was not found.`);
-  const names = Array.isArray(list.json) ? list.json.map(f => f.name) : [];
-  let pkg = null;
-  if (names.includes('package.json')) {
-    const f = await ghApi(token, `/repos/${repo}/contents/package.json?ref=${enc(branch)}`);
-    try { pkg = JSON.parse(Buffer.from(f.json.content, 'base64').toString('utf8')); } catch {}
-  }
-  res.json({ repo: info.json.full_name, branch, private: info.json.private, ...E.detectConfig(pkg, names) });
+  // one request gives every file path in the repository, in all folders
+  const tree = await ghApi(token, `/repos/${repo}/git/trees/${enc(branch)}?recursive=1`);
+  if (!tree.ok) throw new HttpError(404, `Could not read branch "${branch}". For a private repository, connect GitHub first.`);
+  const paths = (tree.json.tree || []).filter(x => x.type === 'blob').map(x => x.path);
+  const cache = new Map();
+  const readFile = async pth => {
+    if (cache.has(pth)) return cache.get(pth);
+    const f = await ghApi(token, `/repos/${repo}/contents/${pth.split('/').map(enc).join('/')}?ref=${enc(branch)}`);
+    const txt = f.ok && f.json && f.json.content ? Buffer.from(f.json.content, 'base64').toString('utf8') : null;
+    cache.set(pth, txt); return txt;
+  };
+  const result = await DETECT.analyze(paths, readFile);
+  res.json({ repo: info.json.full_name, branch, private: info.json.private, ...result });
 });
 
 /* ---------- projects ---------- */
