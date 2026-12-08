@@ -224,7 +224,7 @@ app.post('/api/paystack/webhook', express.raw({ type: '*/*' }), async (req, res)
   } catch (e) { console.error('webhook', e); res.sendStatus(500); }
 });
 
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({ limit: '200kb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 
 /* ---------- public config ---------- */
 app.get('/api/health', (req, res) => res.json({ ok: true, mail: mailMode, requireVerify: requireVerify(), baseUrlSet: !!process.env.BASE_URL, githubCallback: `${baseOf(req)}/api/github/callback`, adminConfigured: !!ADMIN_ENV || !!db.settings.adminHash, githubConfigured: !!(GH_ID && GH_SECRET), storage: E.storeMode(), persistentDb: mode() !== 'json', baseDomain: BASE_DOMAIN || null }));
@@ -365,6 +365,39 @@ app.get('/api/github/detect', auth, async (req, res) => {
   res.json({ repo: info.json.full_name, branch, private: info.json.private, ...result });
 });
 
+/* ---------- auto deploy on push ---------- */
+function publicBase(req) { return (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || (req ? baseOf(req) : '')).replace(/\/$/, ''); }
+// Registers "push" on the repository with this project's own secret. Works when the GitHub login can manage hooks.
+async function ensureWebhook(p, token, req) {
+  const base = publicBase(req);
+  if (!token || !p.hookSecret || !base || /localhost/.test(base)) return 'manual';
+  const r = await fetch(`https://api.github.com/repos/${p.repo}/hooks`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'MtaaniHost', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'web', active: true, events: ['push'], config: { url: `${base}/api/github/hook/${p.id}`, content_type: 'json', secret: p.hookSecret, insecure_ssl: '0' } }) });
+  return r.ok ? 'auto' : 'manual';
+}
+app.post('/api/github/hook/:id', (req, res) => {
+  const p = db.projects.find(x => x.id === req.params.id);
+  if (!p || !p.hookSecret) return res.status(404).json({ error: 'Unknown project' });
+  const expected = 'sha256=' + crypto.createHmac('sha256', p.hookSecret).update(req.rawBody || Buffer.alloc(0)).digest('hex');
+  if (!safeEq(String(req.get('x-hub-signature-256') || ''), expected)) return res.status(401).json({ error: 'Bad signature' });
+  const ev = req.get('x-github-event');
+  if (ev === 'ping') return res.json({ ok: true, pong: true });
+  if (ev !== 'push') return res.json({ ok: true, ignored: true });
+  if (p.autoDeploy === false) return res.json({ ok: true, skipped: 'auto deploy is off' });
+  const pushed = String(req.body.ref || '').replace('refs/heads/', '');
+  const branch = p.branch || (req.body.repository || {}).default_branch || '';
+  if (pushed !== branch) return res.json({ ok: true, skipped: `this push is to ${pushed}, not ${branch}` });
+  const owner = db.users.find(u => u.id === p.userId);
+  if (!isActive(owner)) return res.json({ ok: true, skipped: 'account is not active' });
+  res.json({ ok: true, started: E.enqueueDeploy(p) });
+});
+app.post('/api/projects/:id/hook', auth, async (req, res) => {
+  const p = ownProject(req);
+  if (!p.hookSecret) p.hookSecret = crypto.randomBytes(20).toString('hex');
+  p.hook = await ensureWebhook(p, tokenOf(req.user), req);
+  save();
+  res.json({ url: `${publicBase(req)}/api/github/hook/${p.id}`, secret: p.hookSecret, hook: p.hook });
+});
+
 /* ---------- projects ---------- */
 function projectView(p) {
   const owner = db.users.find(u => u.id === p.userId), active = isActive(owner) && !p.adminSuspended;
@@ -375,7 +408,8 @@ function projectView(p) {
     status: active ? p.status : 'suspended', desired: p.desired, suspendedBy: p.adminSuspended ? 'admin' : (!active ? 'billing' : null),
     lastError: p.lastError || null, lastDeployAt: p.lastDeployAt || null, sizeBytes: p.sizeBytes || 0, files: p.files || 0, restarts: p.restarts || 0, createdAt: p.createdAt,
     running: E.isRunning(p.id), uptimeSec: E.startedAt(p.id) ? Math.floor((now() - E.startedAt(p.id)) / 1000) : 0,
-    domains: (p.domains || []).map(d => ({ host: d.host, verified: !!d.verifiedAt, attached: !!d.attached }))
+    domains: (p.domains || []).map(d => ({ host: d.host, verified: !!d.verifiedAt, attached: !!d.attached })),
+    autoDeploy: p.autoDeploy !== false, hook: p.hook || null
   };
 }
 const cmd = v => String(v ?? '').trim().slice(0, 500);
@@ -431,7 +465,9 @@ app.post('/api/projects', auth, (req, res) => {
     env: cleanEnv(b.env || []), status: 'queued', desired: 'running', createdAt: now()
   };
   if (kind === 'service' && !p.startCmd) throw bad('A start command is required for services');
+  p.hookSecret = crypto.randomBytes(20).toString('hex'); p.autoDeploy = true; p.hook = 'pending';
   db.projects.push(p); save();
+  ensureWebhook(p, tokenOf(req.user), req).then(h => { p.hook = h; save(); }).catch(() => { p.hook = 'manual'; save(); });
   E.enqueueDeploy(p);
   res.json(projectView(p));
 });
@@ -442,6 +478,7 @@ app.patch('/api/projects/:id', auth, (req, res) => {
   if (b.branch !== undefined) { const br = String(b.branch).trim(); if (br && !BRANCH_RE.test(br)) throw bad('Invalid branch name'); p.branch = br; }
   for (const k of ['installCmd', 'buildCmd', 'startCmd', 'outputDir']) if (b[k] !== undefined) p[k] = cmd(b[k]);
   if (b.kind !== undefined) p.kind = b.kind === 'service' ? 'service' : 'static';
+  if (b.autoDeploy !== undefined) p.autoDeploy = !!b.autoDeploy;
   if (b.exposeWeb !== undefined) p.exposeWeb = p.kind === 'service' && !!b.exposeWeb;
   if (p.kind === 'service' && !p.startCmd) throw bad('A start command is required for services');
   save(); res.json(projectView(p));
