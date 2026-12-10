@@ -1,0 +1,36 @@
+TITLE (for Google and for your post)
+MtaaniHost: Host Websites and Bots from GitHub in Kenya | 30 Days Free, KES 70 a Month
+
+SHORT DESCRIPTION (what shows under the link in Google)
+MtaaniHost hosts your website, web app, or WhatsApp, Telegram and Discord bot straight from GitHub. Made in Kenya by Mtaanitech Limited. 30 days free with 8 GB, then KES 70 a month with M-Pesa.
+
+POST (English)
+MtaaniHost is a hosting platform made in Kenya. Push your code to GitHub, and MtaaniHost reads your project, fills in the install, build and start commands for you, and puts it online on its own address.
+
+Host a portfolio, a small shop page, a Node.js or Express API, or a WhatsApp, Telegram or Discord bot that stays online.
+
+Every new account gets 30 days free with 8 GB of storage, and no card is needed to start. After the trial, the plan is KES 70 per month, paid with M-Pesa or card.
+
+Need a different price for your situation? Contact us. We will review it with you.
+
+MtaaniHost is operated by Mtaanitech Limited, founded by Alex Musau, CEO & Founder. Visit mtaanihost.co.ke to start.
+
+POST (Swahili)
+MtaaniHost ni jukwaa la hosting lililotengenezwa Kenya. Weka code yako GitHub, MtaaniHost inasoma project yako, inajaza install, build na start commands zenyewe, na inaiweka mtandaoni kwenye anwani yake.
+
+Unaweza kuweka portfolio, ukurasa wa duka dogo, API ya Node.js au Express, au bot ya WhatsApp, Telegram au Discord inayobaki hai muda wote.
+
+Kila akaunti mpya inapata siku 30 bure na GB 8 za storage. Hakuna kadi inayohitajika kuanza. Baada ya kipindi cha bure, mpango ni KES 70 kwa mwezi, unalipa kwa M-Pesa au kadi.
+
+Unahitaji bei tofauti kwa hali yako? Wasiliana nasi, tutaiangalia pamoja.
+
+MtaaniHost inaendeshwa na Mtaanitech Limited, iliyoanzishwa na Alex Musau, CEO & Founder. Tembelea mtaanihost.co.ke kuanza.
+
+HASHTAGS
+#MtaaniHost #HostingKenya #WebHostingKenya #DeployFromGitHub #BotHosting #MPesa #MadeInKenya
+
+NOTES BEFORE YOU POST
+1. In the Admin panel, set Free trial to 30 days and Default storage to 8 GB, then Save. The site reads these values from the database, so an old saved value (14 days, 10 GB) overrides the new default.
+2. Google can take days or weeks to index a new site. Submit https://mtaanihost.co.ke in Google Search Console, and paste the sitemap at https://mtaanihost.co.ke/sitemap.xml.
+3. Pages such as About, Docs and Templates open with #/ in the address. Google indexes the home page best. For each of those pages to appear in search separately, they need their own real addresses. That is the next SEO step, and I can build it.
+4. The discount promise is not automatic yet. Today the price is the same for everyone. If you want the admin to set a lower price for one user, that needs a small feature, and I can add it.
