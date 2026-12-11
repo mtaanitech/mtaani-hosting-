@@ -18,8 +18,8 @@ const MEM_MB = Number(process.env.SERVICE_MEMORY_MB || 384);
 /* ---------- billing / quota helpers (shared with server.js) ---------- */
 const now = () => Date.now();
 const getPrice = () => Number(db.settings.price) || 70;                                         // KES per month
-const getTrialDays = () => db.settings.trialDays === undefined ? 14 : Number(db.settings.trialDays);
-const getStorageGB = () => db.settings.storageGB === undefined ? 10 : Number(db.settings.storageGB);
+const getTrialDays = () => db.settings.trialDays === undefined ? 30 : Number(db.settings.trialDays);
+const getStorageGB = () => db.settings.storageGB === undefined ? 8 : Number(db.settings.storageGB);
 const expiry = u => Math.max(u.trialEndsAt || 0, u.paidUntil || 0);
 const isActive = u => !!u && !u.blocked && u.verified && now() < expiry(u);
 const quotaBytes = u => (u && u.storageGB !== undefined && u.storageGB !== null ? Number(u.storageGB) : getStorageGB()) * GB;
@@ -158,18 +158,36 @@ async function storeGet(p, rel) { // -> { stream, size, type } | null
 /* ---------- running commands ---------- */
 function buildEnv(p, dir, runtime, port) {
   const e = { PATH: process.env.PATH, HOME: dir, CI: 'true', FORCE_COLOR: '0', npm_config_cache: NPM_CACHE, npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' };
+  e.PUPPETEER_SKIP_DOWNLOAD = '1'; e.PUPPETEER_SKIP_CHROMIUM_DOWNLOAD = '1'; // big browser downloads are skipped unless the project sets them
   for (const v of p.env || []) if (v && v.key) e[v.key] = String(v.value ?? '');
   if (runtime) { e.NODE_ENV = 'production'; e.PORT = String(port); e.HOST = '0.0.0.0'; e.NODE_OPTIONS = `--max-old-space-size=${MEM_MB}`; }
   return e;
 }
-function sh(cmd, { cwd, env, id, timeoutMs }) {
+// Uses npm ci when the repository has a lockfile (faster and repeatable), with a fallback to npm install.
+// Adds quiet-safe flags so the logs show progress instead of silence.
+function lockAware(cmd, dir) {
+  const m = cmd.match(/^(cd ([^&]+?) && )?(npm install)(.*)$/);
+  if (!m) return cmd;
+  const sub = m[2] ? m[2].trim() : '';
+  const hasLock = fs.existsSync(path.join(dir, sub, 'package-lock.json'));
+  const flags = ' --no-audit --no-fund --loglevel=http --prefer-offline' + m[4];
+  const prefix = m[1] || '';
+  return hasLock ? `${prefix}npm ci${flags} || ${prefix}npm install${flags}` : `${prefix}npm install${flags}`;
+}
+function sh(cmd, { cwd, env, id, timeoutMs, label = 'command' }) {
   return new Promise(resolve => {
     log(id, '$ ' + cmd);
+    const started = now();
+    const beat = setInterval(() => log(id, `… ${label} is still working (${Math.round((now() - started) / 1000)}s so far). Big packages can take several minutes.`), 60000);
     const child = spawnJob('sh', ['-c', cmd], { cwd, env, detached: true, id });
-    const t = setTimeout(() => { log(id, `✖ Timed out after ${Math.round(timeoutMs / 60000)} minutes`); killTree(child, 'SIGKILL'); }, timeoutMs);
+    const t = setTimeout(() => {
+      log(id, `✖ ${label} stopped after ${Math.round(timeoutMs / 60000)} minutes. The lines above show the last step it reached.`);
+      killTree(child, 'SIGKILL');
+    }, timeoutMs);
+    const done = () => { clearTimeout(t); clearInterval(beat); };
     child.stdout.on('data', d => log(id, d)); child.stderr.on('data', d => log(id, d));
-    child.on('error', e => { clearTimeout(t); log(id, 'Error: ' + e.message); resolve(1); });
-    child.on('close', code => { clearTimeout(t); resolve(code === null ? 1 : code); });
+    child.on('error', e => { done(); log(id, 'Error: ' + e.message); resolve(1); });
+    child.on('close', code => { done(); resolve(code === null ? 1 : code); });
   });
 }
 function gitClone(p, token, dest) {
@@ -287,9 +305,9 @@ async function runDeploy(p) {
     rmrf(path.join(dir, '.git'));
     took('repository downloaded');
     const env = buildEnv(p, dir, false);
-    if (p.installCmd && await sh(p.installCmd, { cwd: dir, env, id, timeoutMs: 15 * 60000 }) !== 0) throw new Error('The install command failed.');
+    if (p.installCmd && await sh(lockAware(p.installCmd, dir), { cwd: dir, env, id, timeoutMs: 15 * 60000, label: 'install' }) !== 0) throw new Error('The install command failed. The lines above show the package or error that stopped it.');
     took('install finished');
-    if (p.buildCmd && await sh(p.buildCmd, { cwd: dir, env, id, timeoutMs: 15 * 60000 }) !== 0) throw new Error('The build command failed.');
+    if (p.buildCmd && await sh(p.buildCmd, { cwd: dir, env, id, timeoutMs: 15 * 60000, label: 'build' }) !== 0) throw new Error('The build command failed. The lines above show the error.');
     took('build finished');
     if (p.kind === 'static') {
       const out = resolveOutput(dir, p.outputDir);
